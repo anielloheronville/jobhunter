@@ -52,6 +52,10 @@ function validar(dicionario) {
   if (dicionario.versao !== VERSAO) {
     problemas.push(`"versao" deve ser ${VERSAO} (encontrado: ${JSON.stringify(dicionario.versao)})`);
   }
+  const ignoradas = dicionario.expressoesIgnoradas ?? [];
+  if (!Array.isArray(ignoradas) || !ignoradas.every((e) => textoValido(e) && normalizar(e).includes(' '))) {
+    problemas.push('"expressoesIgnoradas" deve ser uma lista de textos com duas ou mais palavras');
+  }
   if (!Array.isArray(dicionario.competencias)) {
     problemas.push('"competencias" deve ser uma lista');
     return { problemas };

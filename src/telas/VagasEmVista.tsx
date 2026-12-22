@@ -12,6 +12,7 @@ import { AvisoDeErro, Cartao, Esqueleto, Secao } from '../componentes/Estados.ts
 import { Etiqueta } from '../componentes/Etiquetas.tsx';
 import { Tela } from '../componentes/Tela.tsx';
 import { useAvisar } from '../nucleo/avisos.tsx';
+import { CONVITE_DOS_DOIS_IDIOMAS, sugerirCargos } from '../nucleo/cargos.ts';
 import { useDadosDoApp } from '../nucleo/dadosDoApp.tsx';
 import { useTelaPronta } from '../nucleo/prontidao.tsx';
 import { enderecoDe } from '../nucleo/rotas.ts';
@@ -286,6 +287,8 @@ export function VagasEmVista() {
               rascunho={pendentes.cargos}
               aoMudarRascunho={(texto) => setPendentes((anteriores) => ({ ...anteriores, cargos: texto }))}
               maximo={LIMITES_DO_PERFIL.cargos}
+              sugerir={sugerirCargos}
+              conviteDasSugestoes={CONVITE_DOS_DOIS_IDIOMAS}
             />
 
             {semCargos && (

@@ -18,6 +18,7 @@ import { EnvioDeCurriculo } from '../curriculo/EnvioDeCurriculo.tsx';
 import { mensagemDaRecusa, NOVA_SENHA_VAZIA, problemaDaNovaSenha } from '../nucleo/acesso.ts';
 import type { ValoresDaNovaSenha } from '../nucleo/acesso.ts';
 import { useAvisar } from '../nucleo/avisos.tsx';
+import { CONVITE_DOS_DOIS_IDIOMAS, sugerirCargos } from '../nucleo/cargos.ts';
 import { useTelaPronta } from '../nucleo/prontidao.tsx';
 import { navegar } from '../nucleo/rotas.ts';
 import { useConsulta } from '../nucleo/useConsulta.ts';
@@ -458,6 +459,8 @@ export function PrimeiroUso({ configuracoes, aoConcluir, temSenha, aoCriarSenha 
           rascunho={cargoDigitado}
           aoMudarRascunho={setCargoDigitado}
           maximo={LIMITES_DO_PERFIL.cargos}
+          sugerir={sugerirCargos}
+          conviteDasSugestoes={CONVITE_DOS_DOIS_IDIOMAS}
           autoFocus
         />
         {plataformas.length > 0 && (

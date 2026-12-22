@@ -76,6 +76,14 @@ function radical(palavra: string): string {
   return resultado;
 }
 
+/**
+ * Forma de comparar dois cargos inteiros: sem senioridade, conectores, plural e marca de gênero.
+ * "Cientista de Dados Sênior" e "cientista dados" têm a mesma chave.
+ */
+export function chaveDoCargo(cargo: string): string {
+  return palavrasDoCargo(cargo).map(radical).join(' ');
+}
+
 function mesmaPalavra(a: string, b: string): boolean {
   return a === b || radical(a) === radical(b);
 }

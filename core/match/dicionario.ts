@@ -11,6 +11,11 @@ export interface CompetenciaDoDicionario {
 
 export interface DadosDoDicionario {
   versao: number;
+  /**
+   * Trechos em que uma palavra do dicionário tem outro sentido e não conta, como "to excel" (destacar-se)
+   * e "word of mouth" (boca a boca), comuns em anúncios em inglês.
+   */
+  expressoesIgnoradas?: string[];
   competencias: CompetenciaDoDicionario[];
 }
 
@@ -74,9 +79,18 @@ export function criarDicionario(dados: DadosDoDicionario): Dicionario {
     }
   }
 
+  const ignoradas = (dados.expressoesIgnoradas ?? []).map(normalizar).filter((expressao) => expressao !== '');
+
+  /** O texto pronto para a procura, com uma barra no lugar de cada expressão ignorada. */
+  function prepararSemIgnoradas(texto: string): string {
+    let preparado = prepararParaBusca(texto);
+    for (const expressao of ignoradas) preparado = preparado.replaceAll(` ${expressao} `, ' | ');
+    return preparado;
+  }
+
   const rotulos = dados.competencias.map((c) => ({ rotulo: c.rotulo, normalizado: normalizar(c.rotulo) }));
 
-  const conteudo = dados.competencias.map((c) => [c.id, c.rotulo, c.area, ...c.termos].join('\u0001')).join('\u0002');
+  const conteudo = dados.competencias.map((c) => [c.id, c.rotulo, c.area, ...c.termos].join('\u0001')).concat(ignoradas).join('\u0002');
 
   return {
     versao: dados.versao,
@@ -85,7 +99,7 @@ export function criarDicionario(dados: DadosDoDicionario): Dicionario {
     localizar: (texto) => porTermo.get(normalizar(texto)),
 
     identificar(texto, extras = []) {
-      const preparado = prepararParaBusca(texto);
+      const preparado = prepararSemIgnoradas(texto);
       const palavras = new Set(preparado.split(' '));
       const encontrados = new Set<string>();
       for (const { termo, primeira, id } of termos) {

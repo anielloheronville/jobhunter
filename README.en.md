@@ -14,6 +14,7 @@ The app's interface is in Brazilian Portuguese, and it looks for jobs open to pe
 
 - **Reads your résumé** in PDF or Word (.docx) and identifies your skills. You can correct and complete the list.
 - **Searches five sites:** Gupy, Vagas.com, Sólides Vagas, Empregos.com.br and Himalayas (remote jobs only). It covers up to five roles, as often as you choose (every hour, every 3 or 6 hours, once a day, or only when you ask), and each site can be turned on or off.
+- **Jobs in Portuguese and in English:** the sites search for the role exactly as you wrote it. When there are English-language jobs for it, the app suggests the equivalent name ("Cientista de Dados" and "Data Scientist") and you add it with one click. Skills are recognized in both languages.
 - **Shows a 0 to 100% match** for every job, with the parts of the score in plain view: skills, role and required words.
 - **Points out the gaps:** what that job asks for and your résumé lacks, and also what the jobs for your target role ask for most.
 - **Suggests where to study:** for each missing skill, shortcuts to course searches on Google, YouTube, Coursera and Udemy.
@@ -124,14 +125,14 @@ jobhunter/
 │   └── motor.ts          # the operations the interface calls
 ├── electron/             # main process: window, tray icon, notifications, bridge
 ├── src/                  # React interface (screens, components, résumé reading)
-├── dados/                # skills dictionary (competencias.json)
+├── dados/                # skills (competencias.json) and roles in Portuguese and English (cargos.json)
 ├── testes/               # tests (recorded responses from the sites stay out of the repository)
 └── scripts/              # build, development mode and validations
 ```
 
 ## Contributing
 
-- **Skills dictionary.** Is a skill missing, or a way of writing it? Edit `dados/competencias.json` and check it with `node scripts/validar-dicionario.mjs`.
+- **Skills dictionary.** Is a skill missing, or a way of writing it? Edit `dados/competencias.json` and check it with `node scripts/validar-dicionario.mjs`. Roles in Portuguese and English live in `dados/cargos.json`, checked by `npm test`.
 - **Usage reports.** A match that looked wrong or a job that was read oddly is valuable information. Open an [issue](https://github.com/anielloheronville/jobhunter/issues) describing the role and what you expected, without personal data or your résumé.
 - **Connectors.** Fixes when a platform changes its page format.
 

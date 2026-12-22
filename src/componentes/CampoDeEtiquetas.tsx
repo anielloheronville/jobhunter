@@ -1,10 +1,11 @@
 // Campo de etiquetas digitadas: a pessoa escreve, aperta Enter (ou vírgula) e o texto vira
 // uma etiqueta que pode ser removida. Usado para cargos e palavras do perfil de busca.
 
-import { X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
 import { normalizar } from '../textos.ts';
+import { Botao } from './Botao.tsx';
 
 const TAMANHO_MAXIMO_DA_ETIQUETA = 60;
 
@@ -46,6 +47,13 @@ interface Propriedades {
   autoFocus?: boolean;
   /** Mensagem de erro exibida abaixo do campo. */
   erro?: string | null;
+  /**
+   * Etiquetas a oferecer com um clique, a partir das que já estão no campo (o texto ainda não
+   * confirmado também conta). Só aparecem as que cabem no limite.
+   */
+  sugerir?: (valores: readonly string[]) => readonly string[];
+  /** Frase que apresenta as sugestões. */
+  conviteDasSugestoes?: string;
 }
 
 export function CampoDeEtiquetas({
@@ -59,6 +67,8 @@ export function CampoDeEtiquetas({
   maximo = 20,
   autoFocus = false,
   erro = null,
+  sugerir,
+  conviteDasSugestoes = 'Adicione também:',
 }: Propriedades) {
   const id = useId();
   const entrada = useRef<HTMLInputElement>(null);
@@ -72,6 +82,8 @@ export function CampoDeEtiquetas({
   };
 
   const cheio = valores.length >= maximo;
+  const comRascunho = juntarEtiquetas(valores, [texto], maximo);
+  const sugestoes = sugerir ? sugerir(comRascunho).slice(0, maximo - comRascunho.length) : [];
 
   function adicionar(candidatas: string[]) {
     const atualizados = juntarEtiquetas(valores, candidatas, maximo);
@@ -87,6 +99,12 @@ export function CampoDeEtiquetas({
     const removida = valores[indice];
     aoMudar(valores.filter((_, posicao) => posicao !== indice));
     setAnuncio(`${removida}: removido.`);
+    entrada.current?.focus();
+  }
+
+  function aceitarSugestao(sugestao: string) {
+    // O que ainda estava sendo digitado gerou a sugestão: entra junto, antes dela.
+    adicionar([texto, sugestao]);
     entrada.current?.focus();
   }
 
@@ -188,6 +206,32 @@ export function CampoDeEtiquetas({
           </p>
         )}
       </div>
+
+      {/* Sempre na página, para o leitor de tela anunciar as sugestões quando elas aparecem. */}
+      {sugerir && (
+        <div aria-live="polite">
+          {sugestoes.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <p className="text-sm text-texto-suave">{conviteDasSugestoes}</p>
+              {sugestoes.map((sugestao) => (
+                <Botao
+                  key={sugestao}
+                  tamanho="p"
+                  variante="suave"
+                  icone={Plus}
+                  aria-label={`Adicionar ${sugestao}`}
+                  // Sem isto, o campo perderia o foco no aperto do botão, o texto digitado viraria
+                  // etiqueta e a tela poderia se mexer antes do clique terminar.
+                  onMouseDown={(evento) => evento.preventDefault()}
+                  onClick={() => aceitarSugestao(sugestao)}
+                >
+                  {sugestao}
+                </Botao>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <span className="sr-only" aria-live="polite">
         {anuncio}

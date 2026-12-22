@@ -12,6 +12,7 @@ Feito para quem está em busca de recolocação: você carrega o currículo, diz
 
 - **Lê o seu currículo** em PDF ou Word (.docx) e identifica suas competências. Você pode corrigir e completar a lista.
 - **Busca vagas em cinco sites:** Gupy, Vagas.com, Sólides Vagas, Empregos.com.br e Himalayas (só vagas remotas). São até cinco cargos, na frequência que você escolher (de hora em hora, a cada 3 ou 6 horas, uma vez por dia ou só quando você pedir), e cada site pode ser ligado ou desligado.
+- **Vagas em português e em inglês:** os sites procuram o cargo como você o escreveu. Quando há vagas em inglês para ele, o app sugere o nome equivalente ("Cientista de Dados" e "Data Scientist") e você adiciona com um clique. As competências são reconhecidas nos dois idiomas.
 - **Mostra o match de 0 a 100%** em cada vaga, com as partes da nota à vista: competências, cargo e palavras obrigatórias.
 - **Aponta os gaps:** o que aquela vaga pede e o seu currículo não tem, e também o que o conjunto das vagas do cargo mais pede.
 - **Sugere onde estudar:** para cada competência que falta, atalhos de busca de cursos no Google, YouTube, Coursera e Udemy.
@@ -120,14 +121,14 @@ jobhunter/
 │   └── motor.ts          # as operações que a interface chama
 ├── electron/             # processo principal: janela, ícone perto do relógio, notificações, ponte
 ├── src/                  # interface em React (telas, componentes, leitura do currículo)
-├── dados/                # dicionário de competências (competencias.json)
+├── dados/                # competências (competencias.json) e cargos em português e inglês (cargos.json)
 ├── testes/               # testes (as respostas gravadas dos sites ficam fora do repositório)
 └── scripts/              # build, modo de desenvolvimento e validações
 ```
 
 ## Como contribuir
 
-- **Dicionário de competências.** Faltou uma competência ou um jeito de escrevê-la? Edite `dados/competencias.json` e confira com `node scripts/validar-dicionario.mjs`.
+- **Dicionário de competências.** Faltou uma competência ou um jeito de escrevê-la? Edite `dados/competencias.json` e confira com `node scripts/validar-dicionario.mjs`. Os cargos em português e inglês ficam em `dados/cargos.json`, conferidos por `npm test`.
 - **Relatos de uso.** Um match que pareceu errado ou uma vaga lida de forma estranha é informação valiosa. Abra uma [issue](https://github.com/anielloheronville/jobhunter/issues) descrevendo o cargo e o que você esperava, sem incluir dados pessoais nem o seu currículo.
 - **Conectores.** Correções quando uma plataforma muda o formato das páginas.
 
