@@ -86,6 +86,11 @@ const MIGRACOES: string[] = [
   ALTER TABLE vagas ADD COLUMN detalhe_erros INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE vagas ADD COLUMN detalhe_erro_em TEXT;
   `,
+  // Etapa 4: 1 enquanto a descrição é só o texto que a pessoa colou em "Analisar uma vaga". A de
+  // uma plataforma, quando chega, é comparada com ela, e fica a mais completa.
+  `
+  ALTER TABLE vagas ADD COLUMN descricao_provisoria INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 /** Abre (ou cria) o banco no caminho informado. Use ":memory:" nos testes. */

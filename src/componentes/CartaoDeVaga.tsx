@@ -4,9 +4,9 @@
 import type { ReactNode } from 'react';
 import type { VagaListada } from '../../core/dominio.ts';
 import { enderecoDe } from '../nucleo/rotas.ts';
-import { linhaDeApoioDaVaga, NOME_DA_MODALIDADE, plataformasDaVaga } from '../textos.ts';
+import { fontesDaVaga, linhaDeApoioDaVaga, NOME_DA_MODALIDADE } from '../textos.ts';
 import { AnelDeMatch, percentualInteiro } from './AnelDeMatch.tsx';
-import { Etiqueta, EtiquetaDeCompetencia, EtiquetaDePlataforma, EtiquetaDeStatus } from './Etiquetas.tsx';
+import { Etiqueta, EtiquetaDaFonte, EtiquetaDeCompetencia, EtiquetaDeStatus } from './Etiquetas.tsx';
 
 const MAXIMO_DE_COMPETENCIAS = 4;
 
@@ -75,8 +75,8 @@ export function CartaoDeVaga({ vaga, notaDoAlerta, naoLido = false, momento, aoA
             ))}
             {restantes > 0 && <Etiqueta tom="neutro">+{restantes}</Etiqueta>}
             {vaga.modalidade && <Etiqueta tom="contorno">{NOME_DA_MODALIDADE[vaga.modalidade]}</Etiqueta>}
-            {plataformasDaVaga(vaga).map((plataforma) => (
-              <EtiquetaDePlataforma key={plataforma} plataforma={plataforma} />
+            {fontesDaVaga(vaga).map((fonte) => (
+              <EtiquetaDaFonte key={fonte} fonte={fonte} />
             ))}
           </div>
 

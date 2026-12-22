@@ -1,6 +1,14 @@
 // Textos e formatações exibidos ao usuário.
 
-import type { FonteDeCursos, Frequencia, Modalidade, Plataforma, StatusVaga } from '../core/dominio.ts';
+import type {
+  FonteDeCursos,
+  Frequencia,
+  Modalidade,
+  Plataforma,
+  PlataformaDeBusca,
+  SiteDeBusca,
+  StatusVaga,
+} from '../core/dominio.ts';
 
 // Cada plataforma tem gênero próprio em português ("a Gupy", "o Vagas.com"),
 // então as formas com artigo ficam escritas por extenso.
@@ -14,15 +22,88 @@ interface FormasDoNome {
   sujeito: string;
   /** "a Gupy", "o Vagas.com" */
   objeto: string;
+  /** O que há de próprio nela, em uma linha: aparece onde a pessoa a liga e desliga. */
+  explicacao: string;
 }
 
-export const PLATAFORMAS: Record<Plataforma, FormasDoNome> = {
-  gupy: { nome: 'Gupy', em: 'na Gupy', a: 'à Gupy', sujeito: 'A Gupy', objeto: 'a Gupy' },
-  vagas: { nome: 'Vagas.com', em: 'no Vagas.com', a: 'ao Vagas.com', sujeito: 'O Vagas.com', objeto: 'o Vagas.com' },
+/** As plataformas que o app consulta sozinho. */
+export const PLATAFORMAS: Record<PlataformaDeBusca, FormasDoNome> = {
+  gupy: {
+    nome: 'Gupy',
+    em: 'na Gupy',
+    a: 'à Gupy',
+    sujeito: 'A Gupy',
+    objeto: 'a Gupy',
+    explicacao: 'Vagas das empresas que fazem a seleção pela Gupy.',
+  },
+  vagas: {
+    nome: 'Vagas.com',
+    em: 'no Vagas.com',
+    a: 'ao Vagas.com',
+    sujeito: 'O Vagas.com',
+    objeto: 'o Vagas.com',
+    explicacao: 'Site de vagas de todo o país e de várias áreas.',
+  },
+  solides: {
+    nome: 'Sólides Vagas',
+    em: 'na Sólides Vagas',
+    a: 'à Sólides Vagas',
+    sujeito: 'A Sólides Vagas',
+    objeto: 'a Sólides Vagas',
+    explicacao: 'Vagas das empresas que fazem a seleção pela Sólides, muitas delas pequenas e médias.',
+  },
+  empregos: {
+    nome: 'Empregos.com.br',
+    em: 'no Empregos.com.br',
+    a: 'ao Empregos.com.br',
+    sujeito: 'O Empregos.com.br',
+    objeto: 'o Empregos.com.br',
+    explicacao: 'Site de vagas com anúncios de empresas de todo o Brasil.',
+  },
+  himalayas: {
+    nome: 'Himalayas',
+    em: 'na Himalayas',
+    a: 'à Himalayas',
+    sujeito: 'A Himalayas',
+    objeto: 'a Himalayas',
+    explicacao: 'Só vagas remotas, abertas a quem mora no Brasil. O app consulta cada cargo no máximo a cada 6 horas.',
+  },
 };
 
 /** Plataformas na ordem em que aparecem nas telas. */
-export const LISTA_DE_PLATAFORMAS = Object.keys(PLATAFORMAS) as Plataforma[];
+export const LISTA_DE_PLATAFORMAS = Object.keys(PLATAFORMAS) as PlataformaDeBusca[];
+
+/** De onde uma vaga pode ter vindo, para o filtro da lista: as plataformas e as vagas coladas. */
+export const LISTA_DE_FONTES_DE_VAGAS: Plataforma[] = [...LISTA_DE_PLATAFORMAS, 'manual'];
+
+/** Nome da fonte de uma vaga: o da plataforma ou, na vaga colada, quem a trouxe. */
+export function nomeDaFonteDaVaga(plataforma: Plataforma): string {
+  return plataforma === 'manual' ? 'Colada por você' : PLATAFORMAS[plataforma].nome;
+}
+
+interface SiteDeAtalho {
+  nome: string;
+  /** O que convém saber antes de abrir, em poucas palavras. */
+  observacao?: string;
+  /** `false` quando o site não aceita o cargo no endereço: a pessoa digita lá. */
+  levaCargo: boolean;
+}
+
+/** Sites que o app não consulta: os atalhos de Vagas em Vista abrem a busca deles no navegador. */
+export const SITES_DE_ATALHO: Record<SiteDeBusca, SiteDeAtalho> = {
+  linkedin: { nome: 'LinkedIn', levaCargo: true },
+  indeed: { nome: 'Indeed', levaCargo: true },
+  catho: { nome: 'Catho', levaCargo: true },
+  infojobs: { nome: 'InfoJobs', levaCargo: true },
+  google: { nome: 'Google', levaCargo: true },
+  trampos: { nome: 'Trampos', levaCargo: true },
+  remotar: { nome: 'Remotar', observacao: 'remoto', levaCargo: true },
+  geekhunter: { nome: 'GeekHunter', observacao: 'tecnologia', levaCargo: true },
+  sine: { nome: 'SINE', observacao: 'conta gov.br', levaCargo: false },
+  ciee: { nome: 'CIEE', observacao: 'estágio e aprendiz', levaCargo: false },
+};
+
+export const LISTA_DE_SITES_DE_ATALHO = Object.keys(SITES_DE_ATALHO) as SiteDeBusca[];
 
 export const NOME_DA_MODALIDADE: Record<Modalidade, string> = {
   remoto: 'Remoto',
@@ -265,7 +346,7 @@ export function saudacao(agora: number): string {
  */
 export function motivoDaBuscaSemConsulta(estado: {
   ultima: { resultado: 'ok' | 'sem-conexao' | 'sem-resposta' | 'sem-plataforma' } | null;
-  conectores: ReadonlyArray<{ plataforma: Plataforma; situacao: 'ok' | 'falha' | 'suspenso' | 'desativado' }>;
+  conectores: ReadonlyArray<{ plataforma: PlataformaDeBusca; situacao: 'ok' | 'falha' | 'suspenso' | 'desativado' }>;
 }): string | null {
   const resultado = estado.ultima?.resultado;
   if (resultado === 'sem-conexao') return 'sem conexão';
@@ -340,9 +421,19 @@ export function linhaDeApoioDaVaga(vaga: { empresa: string; local: string | null
   return [vaga.empresa, vaga.local].filter(Boolean).join(' · ');
 }
 
-/** Plataformas em que a vaga foi encontrada, sem repetição. */
-export function plataformasDaVaga(vaga: { origens: ReadonlyArray<{ plataforma: Plataforma }> }): Plataforma[] {
-  return [...new Set(vaga.origens.map((origem) => origem.plataforma))];
+interface VagaComFontes {
+  origens: ReadonlyArray<{ plataforma: Plataforma }>;
+}
+
+/** De onde a vaga veio, sem repetição: as plataformas primeiro e, se foi colada, "manual" no fim. */
+export function fontesDaVaga(vaga: VagaComFontes): Plataforma[] {
+  const fontes = new Set(vaga.origens.map((origem) => origem.plataforma));
+  return LISTA_DE_FONTES_DE_VAGAS.filter((fonte) => fontes.has(fonte));
+}
+
+/** Só as plataformas em que a vaga foi encontrada, sem repetição. */
+export function plataformasDaVaga(vaga: VagaComFontes): PlataformaDeBusca[] {
+  return fontesDaVaga(vaga).filter((fonte) => fonte !== 'manual');
 }
 
 /** Nome legível para a área de uma competência ("gestao" -> "Gestão"). */

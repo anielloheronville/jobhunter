@@ -243,3 +243,185 @@ const REGIME_NEGADO = new RegExp(String.raw`\b(?:nao|sem|nem)\b[^.,;:!?\n]{0,60}
 const PARTE_DA_SEMANA_EM_CASA = new RegExp(
   String.raw`\b(?:[1-4]|um|uma|dois|duas|tres|quatro)${ESPACO_NA_LINHA}*(?:x|dias?|vez(?:es)?)(?:${ESPACO_NA_LINHA}+(?:por|na)${ESPACO_NA_LINHA}+semana)?${ESPACO_NA_LINHA}+(?:de${ESPACO_NA_LINHA}+|em${ESPACO_NA_LINHA}+)?(?:home[\s-]?office|remot[oa]s?|teletrabalho)\b`,
 );
+
+// --- Campos recebidos dos sites -----------------------------------------------
+
+/** Campo de texto de um site: aceita texto ou número; qualquer outra coisa é ausência de dado. */
+export function comoTexto(valor: unknown): string | null {
+  if (typeof valor === 'number') return Number.isFinite(valor) ? String(valor) : null;
+  return typeof valor === 'string' ? limparTexto(valor) : null;
+}
+
+/**
+ * Identificador ou link recebido de um site, sem decodificar entidades: em um endereço,
+ * "&copy=1" é um parâmetro, e não o símbolo ©.
+ */
+export function comoCodigo(valor: unknown): string | null {
+  if (typeof valor === 'number') return Number.isFinite(valor) ? String(valor) : null;
+  return typeof valor === 'string' && valor.trim() !== '' ? valor.trim() : null;
+}
+
+/** Objeto recebido de um site. O que não for um objeto vira um objeto sem campos. */
+export function comoObjeto(valor: unknown): Record<string, unknown> {
+  return typeof valor === 'object' && valor !== null && !Array.isArray(valor) ? (valor as Record<string, unknown>) : {};
+}
+
+const EMPRESA_SEM_IDENTIFICACAO = /^(?:empresa )?(?:confidencial|sigilos[ao]|nao (?:informad|identificad|divulgad)[ao])$/;
+
+/** Nome da empresa do anúncio. "Confidencial" e parecidos são ausência de dado, não um nome. */
+export function nomeDaEmpresa(valor: unknown): string {
+  const nome = comoTexto(valor);
+  return nome === null || EMPRESA_SEM_IDENTIFICACAO.test(semAcentos(nome)) ? 'Empresa não informada' : nome;
+}
+
+/** Converte segundos desde 1970 para AAAA-MM-DD, no fuso do computador. */
+export function dataDeSegundos(valor: unknown): string | null {
+  if (typeof valor !== 'number' || !(valor > 0)) return null;
+  const data = new Date(valor * 1000);
+  // Um valor em outra unidade (milissegundos) cairia em um ano sem sentido, ou em data nenhuma.
+  return data.getFullYear() <= 9999 ? dataIso(data) : null;
+}
+
+export interface FaixaSalarial {
+  minimo: unknown;
+  maximo: unknown;
+  /** Código de três letras ("BRL"). Sem a moeda, o número não diz quanto a vaga paga. */
+  moeda: unknown;
+  /** Complemento já pronto para exibir ("por mês"). */
+  periodo?: string;
+}
+
+/** "R$ 2.300 a R$ 3.000 por mês". Devolve `null` quando a vaga não informa valor nenhum. */
+export function formatarSalario({ minimo, maximo, moeda, periodo }: FaixaSalarial): string | null {
+  if (typeof moeda !== 'string' || !/^[A-Z]{3}$/.test(moeda)) return null;
+  const informados = [minimo, maximo].map((valor) => (typeof valor === 'number' && Number.isFinite(valor) && valor > 0 ? valor : null));
+  const emDinheiro = (valor: number) =>
+    new Intl.NumberFormat('pt-BR', {
+      style: 'currency',
+      currency: moeda,
+      minimumFractionDigits: Number.isInteger(valor) ? 0 : 2,
+      maximumFractionDigits: Number.isInteger(valor) ? 0 : 2,
+    })
+      .format(valor)
+      .replace(/\u00a0/g, ' ');
+
+  const [de, ate] = informados;
+  let faixa: string;
+  if (de !== null && ate !== null) {
+    faixa = de === ate ? emDinheiro(de) : `${emDinheiro(Math.min(de, ate))} a ${emDinheiro(Math.max(de, ate))}`;
+  } else if (de !== null) faixa = `A partir de ${emDinheiro(de)}`;
+  else if (ate !== null) faixa = `Até ${emDinheiro(ate)}`;
+  else return null;
+  return periodo ? `${faixa} ${periodo}` : faixa;
+}
+
+// --- Descrições com marcação HTML ----------------------------------------------
+
+const MARCACAO_DE_BLOCO = /<\/?(?:p|br|ul|ol|li|div|h[1-6]|table|tr)\b[^<>]*>/i;
+const MARCACAO = /<\/?(?:p|br|ul|ol|li|div|h[1-6]|table|tr|span|strong|b|em|i|u|a|font)\b[^<>]*>/i;
+
+// Comentário ou marcação de abertura ou fechamento. O tamanho do comentário é limitado para um
+// "<!--" que nunca fecha não obrigar a percorrer o texto inteiro a cada ocorrência.
+const COMENTARIO_OU_MARCACAO = /<!--[\s\S]{0,5000}?-->|<(\/?)([a-z][a-z0-9]*)\b(?:"[^"]*"|'[^']*'|[^'"<>])*>/gi;
+
+const COM_LINHA_EM_BRANCO_ANTES = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'table']);
+const COM_LINHA_PROPRIA = new Set(['div', 'ul', 'ol', 'tr', 'section', 'article', 'header', 'footer', 'hr', 'dl', 'dt', 'dd', 'pre']);
+
+/**
+ * Texto de um trecho de HTML, com um parágrafo por linha e os itens de lista com marcador.
+ * Percorre a marcação em sequência, sem montar a árvore: o tempo gasto cresce com o tamanho do
+ * texto mesmo quando a página traz marcação malformada ou aninhada sem fim.
+ */
+function textoDeHtml(html: string): string | null {
+  // Só com marcação de destaque (negrito, link), as quebras de linha do próprio texto valem.
+  const quebrasSaoEspacos = MARCACAO_DE_BLOCO.test(html);
+  const linhas = [''];
+  let itensAbertos = 0;
+  /** `script` ou `style` aberto: o conteúdo não é texto do anúncio. */
+  let ignorando: string | null = null;
+
+  const ultima = () => (linhas.at(-1) ?? '').trim();
+  const escrever = (trecho: string) => {
+    if (ignorando === null) linhas[linhas.length - 1] += quebrasSaoEspacos ? trecho.replace(/\s+/g, ' ') : trecho;
+  };
+  // Logo depois do marcador de um item não há quebra: o parágrafo dentro do item é o texto dele.
+  const quebrar = () => {
+    if (ultima() !== '' && ultima() !== '•') linhas.push('');
+  };
+  const separar = () => {
+    quebrar();
+    if (itensAbertos === 0 && linhas.length > 1 && (linhas.at(-2) ?? '').trim() !== '') linhas.push('');
+  };
+
+  let posicao = 0;
+  for (const achada of html.matchAll(COMENTARIO_OU_MARCACAO)) {
+    escrever(html.slice(posicao, achada.index));
+    posicao = achada.index + achada[0].length;
+    const nome = achada[2]?.toLowerCase();
+    const fecha = achada[1] === '/';
+    if (nome === undefined) continue;
+    if (ignorando !== null) {
+      if (fecha && nome === ignorando) ignorando = null;
+    } else if (nome === 'script' || nome === 'style') {
+      if (!fecha) ignorando = nome;
+    } else if (nome === 'br') {
+      if (ultima() !== '•') linhas.push('');
+    } else if (nome === 'li' && !fecha) {
+      itensAbertos++;
+      quebrar();
+      if (ultima() === '') linhas[linhas.length - 1] = '• ';
+    } else if (nome === 'li') {
+      itensAbertos = Math.max(itensAbertos - 1, 0);
+      if (ultima() === '•') linhas[linhas.length - 1] = '';
+      quebrar();
+    } else if (COM_LINHA_EM_BRANCO_ANTES.has(nome) && !fecha) {
+      separar();
+    } else if (COM_LINHA_EM_BRANCO_ANTES.has(nome) || COM_LINHA_PROPRIA.has(nome)) {
+      quebrar();
+    } else if (nome === 'td' || nome === 'th') {
+      escrever(' ');
+    }
+  }
+  escrever(html.slice(posicao));
+  if (ultima() === '•') linhas.pop();
+  return limparTextoLongo(linhas.join('\n'));
+}
+
+/**
+ * Texto da descrição de uma vaga, venha ela como texto puro, como HTML ou como HTML escapado
+ * ("&lt;p&gt;"). Preserva parágrafos e listas.
+ */
+export function textoDeDescricao(bruta: unknown): string | null {
+  if (typeof bruta !== 'string') return null;
+  // Caracteres invisíveis que os editores deixam no texto e que atrapalham a busca por palavras.
+  const texto = bruta.replace(/[\u00ad\u200b\u2060\ufeff]/g, '');
+  if (MARCACAO.test(texto)) return textoDeHtml(texto);
+  const decodificado = decodeHTML(texto);
+  return MARCACAO.test(decodificado) ? textoDeHtml(decodificado) : limparTextoLongo(texto);
+}
+
+const TITULOS_COMUNS = [
+  'requisitos', 'pré-requisitos', 'pré requisitos', 'qualificações', 'responsabilidades', 'atribuições', 'atividades',
+  'desafios', 'diferenciais', 'benefícios', 'remuneração', 'salário', 'horário', 'escala', 'local de trabalho',
+];
+const comInicialMaiuscula = (texto: string) => texto.charAt(0).toUpperCase() + texto.slice(1);
+const COM_INICIAL = TITULOS_COMUNS.map(comInicialMaiuscula).join('|');
+const EM_MAIUSCULAS = TITULOS_COMUNS.map((titulo) => titulo.toUpperCase()).join('|');
+const COM_APOIO = `(?:Principais|PRINCIPAIS|Nossos|NOSSOS) (?:${COM_INICIAL}|${EM_MAIUSCULAS}|${TITULOS_COMUNS.join('|')})`;
+// O título pode ter complemento ("Requisitos da vaga:"), mas só é título com os dois-pontos.
+const FIM_DO_TITULO = '(?: [\\p{L}/]+){0,3} ?:';
+const TITULO_NO_MEIO_DA_LINHA = new RegExp(
+  `(?<=[.!?;,)])[ \\t]+(?=(?:${COM_APOIO}|${COM_INICIAL}|${EM_MAIUSCULAS})${FIM_DO_TITULO})` +
+    // Sem espaço nenhum ("…ensino médioBenefícios: academia"), é a maiúscula que o denuncia.
+    `|(?<=[\\p{L}\\p{N})])(?=(?:${COM_INICIAL})${FIM_DO_TITULO})`,
+  'gu',
+);
+
+/**
+ * Anúncios que chegam em uma linha só trazem os títulos no meio dela ("Requisitos: ensino
+ * médio. Benefícios: academia"). Cada um passa a começar uma linha: sem isso, a análise por
+ * seções (core/match/secoes.ts) tomaria os benefícios por requisitos da vaga.
+ */
+export function separarTitulosColados(texto: string): string {
+  return texto.replace(TITULO_NO_MEIO_DA_LINHA, '\n');
+}

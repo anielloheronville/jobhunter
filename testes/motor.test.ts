@@ -2,14 +2,15 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Adaptador, Plataforma, Vaga } from '../core/adapters/tipos.ts';
+import type { Adaptador, Plataforma, PlataformaDeBusca, Vaga } from '../core/adapters/tipos.ts';
 import { ErroColeta } from '../core/coleta/http.ts';
 import { abrirBanco } from '../core/database/banco.ts';
 import { criarRepositorio } from '../core/database/repositorio.ts';
-import type { Alerta, AssuntoDeMudanca } from '../core/dominio.ts';
+import type { Alerta, AssuntoDeMudanca, PerfilBusca, VagaColada } from '../core/dominio.ts';
 import { criarDicionario } from '../core/match/dicionario.ts';
 import { criarMotor } from '../core/motor.ts';
 import type { DependenciasDoMotor } from '../core/motor.ts';
+import { dadosParaCorrigir } from '../core/vagaColada.ts';
 import { DICIONARIO_DE_TESTE } from './apoio.ts';
 
 function vaga(plataforma: Plataforma, idExterno: string, mudancas: Partial<Vaga> = {}): Vaga {
@@ -36,7 +37,7 @@ interface Simulado extends Adaptador {
   detalhes: string[];
 }
 
-function simular(plataforma: Plataforma, vagas: Vaga[] | (() => Vaga[]), descricoes: Record<string, string> = {}): Simulado {
+function simular(plataforma: PlataformaDeBusca, vagas: Vaga[] | (() => Vaga[]), descricoes: Record<string, string> = {}): Simulado {
   const simulado: Simulado = {
     plataforma,
     buscas: [],
@@ -55,12 +56,12 @@ function simular(plataforma: Plataforma, vagas: Vaga[] | (() => Vaga[]), descric
   return simulado;
 }
 
-function montar(adaptadores: Adaptador[], inicio = new Date(2026, 11, 22, 10, 0)) {
+function montar(adaptadores: Adaptador[], inicio = new Date(2026, 11, 22, 10, 0), repositorio = criarRepositorio(abrirBanco(':memory:'))) {
   const relogio = { agora: inicio };
   const mudancas: AssuntoDeMudanca[] = [];
   const notificados: Alerta[][] = [];
   const abertos: string[] = [];
-  const repositorio = criarRepositorio(abrirBanco(':memory:'));
+  const confirmados: string[] = [];
   const motor = criarMotor({
     repositorio,
     dicionario: DICIONARIO_DE_TESTE,
@@ -69,11 +70,15 @@ function montar(adaptadores: Adaptador[], inicio = new Date(2026, 11, 22, 10, 0)
       abertos.push(url);
       return true;
     },
+    abrirLinkConfirmado: (url) => {
+      confirmados.push(url);
+      return true;
+    },
     aoMudar: (assunto) => mudancas.push(assunto),
     aoAlertar: (alertas) => notificados.push(alertas),
     agora: () => relogio.agora,
   });
-  return { motor, repositorio, relogio, mudancas, notificados, abertos };
+  return { motor, repositorio, relogio, mudancas, notificados, abertos, confirmados };
 }
 
 const CURRICULO = { nomeArquivo: 'curriculo.pdf', texto: 'Analista com experiência em SQL, Python e Excel avançado.' };
@@ -361,15 +366,19 @@ test('horário de silêncio e notificações desligadas: o alerta é criado sem 
   assert.equal(notificados.length, 0);
 });
 
-test('atalhos externos: LinkedIn e cursos montam o endereço certo', async () => {
+test('atalhos externos: outros sites de vagas e cursos montam o endereço certo', async () => {
   const { motor, abertos } = montar([simular('gupy', [])]);
-  assert.equal(await motor.abrirBuscaNoLinkedin('Analista de Dados'), true);
+  assert.equal(await motor.abrirBuscaNoSite('linkedin', 'Analista de Dados'), true);
+  assert.equal(await motor.abrirBuscaNoSite('sine', ''), true);
   assert.equal(await motor.abrirCursos('Power BI', 'youtube'), true);
   assert.equal(await motor.abrirCursos('Power BI', 'coursera'), true);
   assert.equal(await motor.abrirCursos('Power BI', 'site-qualquer' as never), false);
-  assert.equal(await motor.abrirBuscaNoLinkedin('   '), false);
+  assert.equal(await motor.abrirBuscaNoSite('linkedin', '   '), false);
+  assert.equal(await motor.abrirBuscaNoSite('site-qualquer' as never, 'Analista de Dados'), false);
+  assert.equal(await motor.abrirBuscaNoSite('https://exemplo.com' as never, 'Analista de Dados'), false);
   assert.deepEqual(abertos, [
-    'https://www.linkedin.com/jobs/search/?keywords=Analista+de+Dados&location=Brasil',
+    'https://www.linkedin.com/jobs/search/?keywords=Analista%20de%20Dados&location=Brasil&geoId=106057199',
+    'https://servicos.mte.gov.br/#/busca-emprego',
     'https://www.youtube.com/results?search_query=curso+de+Power+BI',
     'https://www.coursera.org/search?query=Power+BI',
   ]);
@@ -1673,4 +1682,481 @@ test('descrições: erro anotado com o relógio adiantado não trava a contagem 
     await motor.executarBusca();
   }
   assert.equal(vagas.detalhes.length, 3, 'o erro seguinte é contado, e no terceiro a página sai da fila');
+});
+
+// --- Plataformas novas -------------------------------------------------------------------
+
+const HORA = 60 * 60 * 1000;
+const TODAS: PlataformaDeBusca[] = ['gupy', 'vagas', 'solides', 'empregos', 'himalayas'];
+const CINCO_CARGOS = ['Vendedor', 'Caixa', 'Repositor', 'Motorista', 'Atendente'];
+
+test('plataformas: páginas por cargo e descrições por busca de cada uma', async () => {
+  // Cada página traz 20 vagas sem descrição, e sempre há mais uma página.
+  const simuladas = TODAS.map((plataforma) => {
+    const simulada = simular(plataforma, []);
+    simulada.buscar = async ({ termo, pagina = 1 }) => {
+      simulada.buscas.push({ termo, pagina });
+      const vagas = Array.from({ length: 20 }, (_, i) => vaga(plataforma, `${plataforma}-${termo}-${pagina}-${i}`));
+      return { vagas, total: null, temMais: true };
+    };
+    simulada.detalhar = async (v) => {
+      simulada.detalhes.push(v.idExterno);
+      return { ...v, descricao: 'Requisitos: SQL.' };
+    };
+    return simulada;
+  });
+  const { motor } = montar(simuladas);
+  await motor.salvarPerfil({ ...PERFIL, cargos: CINCO_CARGOS, plataformas: TODAS });
+  await motor.executarBusca();
+
+  assert.deepEqual(simuladas.map((s) => s.buscas.length), [10, 5, 5, 10, 5], 'no Empregos.com.br, 10 requisições no máximo');
+  assert.deepEqual(simuladas.map((s) => Math.max(...s.buscas.map((b) => b.pagina))), [2, 1, 1, 2, 1]);
+  assert.deepEqual(simuladas.map((s) => s.detalhes.length), [25, 15, 15, 0, 0]);
+
+  // Abrir uma vaga cuja plataforma manda o texto na listagem também não pede página nenhuma.
+  const [doEmpregos] = await motor.listarVagas({ plataformas: ['empregos'] });
+  await motor.obterVaga(doEmpregos.id);
+  await new Promise((pronto) => setImmediate(pronto));
+  assert.equal(simuladas[3].detalhes.length, 0);
+});
+
+test('Himalayas: o mesmo cargo é consultado no máximo a cada 6 horas; cargo novo, na hora', async () => {
+  const himalayas = simular('himalayas', [vaga('himalayas', '1', { descricao: 'SQL e Python.' })]);
+  const { motor, relogio } = montar([himalayas]);
+  const perfil: PerfilBusca = { ...PERFIL, cargos: ['Analista de Dados'], plataformas: ['himalayas'] };
+  await motor.salvarPerfil(perfil);
+  const inicio = relogio.agora.getTime();
+  const buscarEm = async (depois: number) => {
+    relogio.agora = new Date(inicio + depois);
+    himalayas.buscas.length = 0;
+    await motor.executarBusca();
+    return himalayas.buscas.map((b) => b.termo);
+  };
+
+  assert.deepEqual(await buscarEm(0), ['Analista de Dados']);
+  assert.deepEqual(await buscarEm(1 * HORA), []);
+  // Pular a consulta não é falha: a busca conta como feita, e a plataforma segue "funcionando".
+  const estado = await motor.estadoDaBusca();
+  assert.equal(estado.ultima?.resultado, 'ok');
+  assert.deepEqual(estado.conectores.map((c) => [c.situacao, c.mensagem]), [['ok', null]]);
+
+  // O mesmo cargo escrito com outra caixa ou sem acento é o mesmo cargo; o novo não espera.
+  await motor.salvarPerfil({ ...perfil, cargos: ['analista de dados', 'Cientista de Dados'] });
+  assert.deepEqual(await buscarEm(2 * HORA), ['Cientista de Dados']);
+  assert.deepEqual(await buscarEm(6 * HORA - 1), []);
+  assert.deepEqual(await buscarEm(6 * HORA), ['analista de dados'], 'cada cargo tem o seu próprio intervalo');
+  assert.deepEqual(await buscarEm(8 * HORA), ['Cientista de Dados']);
+  // Com a hora do computador corrigida para trás, a última consulta fica "no futuro" e não trava o cargo.
+  assert.deepEqual(await buscarEm(-24 * HORA), ['analista de dados', 'Cientista de Dados']);
+});
+
+test('Himalayas: falta de conexão e servidor em falha não contam como consulta; outro erro do site espera 6 horas', async () => {
+  const himalayas = simular('himalayas', []);
+  let erro: ErroColeta | null = new ErroColeta('rede', 'sem rede', 'https://himalayas.app/', null);
+  const buscarNormal = himalayas.buscar;
+  himalayas.buscar = async (filtro) => {
+    const resultado = await buscarNormal(filtro);
+    if (erro) throw erro;
+    return resultado;
+  };
+  const { motor, relogio } = montar([himalayas]);
+  await motor.salvarPerfil({ ...PERFIL, plataformas: ['himalayas'] });
+
+  await motor.executarBusca();
+  assert.equal((await motor.estadoDaBusca()).ultima?.resultado, 'sem-conexao');
+  erro = new ErroColeta('http', 'Resposta 500', 'https://himalayas.app/', 500);
+  await motor.executarBusca();
+  assert.equal(himalayas.buscas.length, 2, 'o pedido que não saiu do computador não conta');
+  assert.equal((await motor.estadoDaBusca()).ultima?.resultado, 'sem-resposta');
+
+  // A nova tentativa, que a agenda marca para meia hora depois, consulta mesmo o site.
+  erro = new ErroColeta('formato', 'mudou', 'https://himalayas.app/', null);
+  relogio.agora = new Date(relogio.agora.getTime() + HORA / 2);
+  await motor.executarBusca();
+  assert.equal(himalayas.buscas.length, 3);
+  assert.equal((await motor.estadoDaBusca()).ultima?.resultado, 'sem-plataforma');
+
+  erro = null;
+  relogio.agora = new Date(relogio.agora.getTime() + 1 * HORA);
+  await motor.executarBusca();
+  assert.equal(himalayas.buscas.length, 3);
+  // Sem consulta nova, a situação continua sendo a da última resposta, e a busca não conta como feita.
+  const estado = await motor.estadoDaBusca();
+  assert.deepEqual([estado.ultima?.resultado, ...estado.conectores.map((c) => c.situacao)], ['sem-plataforma', 'falha']);
+  relogio.agora = new Date(relogio.agora.getTime() + 5 * HORA);
+  await motor.executarBusca();
+  assert.equal(himalayas.buscas.length, 4);
+  assert.deepEqual((await motor.estadoDaBusca()).conectores.map((c) => c.situacao), ['ok']);
+});
+
+test('Himalayas: com outra plataforma fora do ar, o cargo em dia não esconde a falha dela', async () => {
+  const himalayas = simular('himalayas', []);
+  const gupy = simular('gupy', []);
+  const { motor, relogio } = montar([gupy, himalayas]);
+  await motor.salvarPerfil({ ...PERFIL, plataformas: ['gupy', 'himalayas'] });
+  await motor.executarBusca();
+  gupy.buscar = async () => {
+    throw new ErroColeta('rede', 'sem rede', 'https://www.gupy.io/', null);
+  };
+  relogio.agora = new Date(relogio.agora.getTime() + 1 * HORA);
+  await motor.executarBusca();
+  assert.equal(himalayas.buscas.length, 1);
+  assert.equal((await motor.estadoDaBusca()).ultima?.resultado, 'sem-conexao');
+});
+
+test('Himalayas: vaga com prazo vencido sai das listas e contagens, menos a salva e a candidatada', async () => {
+  const descricao = 'SQL, Python e Excel.';
+  const himalayas = simular(
+    'himalayas',
+    ['nova', 'salva', 'candidatado', 'hoje', 'sem-prazo'].map((nome) =>
+      vaga('himalayas', nome, { empresa: nome, descricao, prazo: nome === 'sem-prazo' ? null : nome === 'hoje' ? '2026-12-23' : '2026-12-22' }),
+    ),
+  );
+  const gupy = simular('gupy', [vaga('gupy', '1', { empresa: 'da Gupy', descricao, prazo: '2026-12-22' })]);
+  const { motor, relogio, repositorio } = montar([gupy, himalayas]);
+  await motor.salvarCurriculo(CURRICULO);
+  await motor.salvarPerfil({ ...PERFIL, plataformas: ['gupy', 'himalayas'] });
+  await motor.executarBusca();
+  const empresas = async () => (await motor.listarVagas()).map((v) => v.empresa).sort();
+  const inicial = await motor.listarVagas();
+  assert.equal(inicial.length, 6);
+  assert.equal((await motor.listarAlertas()).length, 6);
+  for (const status of ['salva', 'candidatado'] as const) {
+    await motor.definirStatusDaVaga(inicial.find((v) => v.empresa === status)!.id, status);
+  }
+
+  // No dia seguinte o prazo de 22/12 acabou; o de 23/12 vale até o fim do dia.
+  relogio.agora = new Date(2026, 11, 23, 9, 0);
+  assert.deepEqual(await empresas(), ['candidatado', 'da Gupy', 'hoje', 'salva', 'sem-prazo'], 'nas outras plataformas nada muda');
+  const resumo = await motor.resumoGeral();
+  assert.deepEqual([resumo.totalVagas, resumo.vagasNovas, resumo.candidaturas, resumo.recomendadas.length], [5, 3, 1, 4]);
+  assert.ok(!(await motor.listarAlertas()).some((a) => a.vaga.empresa === 'nova'));
+  const vencida = inicial.find((v) => v.empresa === 'nova')!;
+  assert.equal((await motor.obterVaga(vencida.id))?.empresa, 'nova', 'o registro continua guardado');
+
+  // Anúncio renovado: o prazo novo, trazido por outra busca, devolve a vaga à lista.
+  repositorio.registrarVaga(vaga('himalayas', 'nova', { empresa: 'nova', descricao, prazo: '2027-01-30' }), relogio.agora.toISOString());
+  assert.ok((await empresas()).includes('nova'));
+});
+
+test('fontes: perfil novo começa com todas ligadas e nenhuma novidade a anunciar', async () => {
+  const { motor, repositorio } = montar(TODAS.map((plataforma) => simular(plataforma, [])));
+  assert.deepEqual((await motor.obterPerfil()).plataformas, TODAS);
+  assert.deepEqual((await motor.resumoGeral()).fontesNovas, []);
+
+  await motor.salvarPerfil({ ...PERFIL, plataformas: ['gupy'] });
+  assert.deepEqual((await motor.resumoGeral()).fontesNovas, [], 'as que a pessoa desligou, ela conhece');
+  assert.equal(Object.hasOwn(await motor.obterPerfil(), 'fontesConhecidas'), false);
+  assert.deepEqual(repositorio.lerDocumento<{ fontesConhecidas: string[] }>('perfil')?.fontesConhecidas, TODAS);
+});
+
+/** O app atualizado, aberto por quem já tinha um perfil salvo antes de as fontes novas existirem. */
+function montarComPerfilAntigo(plataformas: PlataformaDeBusca[] = ['gupy', 'vagas']) {
+  const repositorio = criarRepositorio(abrirBanco(':memory:'));
+  repositorio.gravarDocumento('perfil', { ...PERFIL, plataformas });
+  const simuladas = TODAS.map((plataforma) => simular(plataforma, []));
+  const consultadas = () => simuladas.filter((s) => s.buscas.length > 0).map((s) => s.plataforma);
+  return { ...montar(simuladas, undefined, repositorio), consultadas };
+}
+
+test('fontes: perfil antigo não manda os cargos para sites novos até a pessoa ligar', async () => {
+  const { motor, consultadas, mudancas } = montarComPerfilAntigo();
+  await motor.executarBusca();
+  assert.deepEqual(consultadas(), ['gupy', 'vagas']);
+  assert.deepEqual((await motor.resumoGeral()).fontesNovas, ['solides', 'empregos', 'himalayas']);
+  const { conectores } = await motor.estadoDaBusca();
+  assert.deepEqual(conectores.map((c) => c.situacao), ['ok', 'ok', 'desativado', 'desativado', 'desativado']);
+  assert.equal(conectores[2].mensagem, 'Fonte nova, ainda desligada.');
+
+  // Mudar só os cargos não é decidir sobre as fontes: elas continuam desligadas e no aviso.
+  await motor.salvarPerfil({ ...(await motor.obterPerfil()), cargos: ['Vendedor'] });
+  assert.deepEqual((await motor.obterPerfil()).plataformas, ['gupy', 'vagas']);
+  assert.deepEqual((await motor.resumoGeral()).fontesNovas, ['solides', 'empregos', 'himalayas']);
+
+  mudancas.length = 0;
+  assert.deepEqual((await motor.decidirFontesNovas(true)).plataformas, TODAS);
+  assert.ok(mudancas.includes('perfil') && mudancas.includes('busca'));
+  assert.deepEqual((await motor.resumoGeral()).fontesNovas, []);
+  assert.deepEqual((await motor.obterPerfil()).cargos, ['Vendedor']);
+  await motor.executarBusca();
+  assert.deepEqual(consultadas(), TODAS);
+});
+
+test('fontes: "Agora não" encerra o aviso, e as fontes continuam disponíveis em Vagas em Vista', async () => {
+  const { motor, consultadas } = montarComPerfilAntigo(['vagas']);
+  assert.deepEqual((await motor.decidirFontesNovas(false)).plataformas, ['vagas']);
+  assert.deepEqual((await motor.resumoGeral()).fontesNovas, []);
+  await motor.executarBusca();
+  assert.deepEqual(consultadas(), ['vagas']);
+  assert.equal((await motor.estadoDaBusca()).conectores[2].mensagem, 'Desativada em Vagas em Vista.');
+
+  // Sem nada pendente, a resposta repetida não liga o que a pessoa desligou.
+  assert.deepEqual((await motor.decidirFontesNovas(true)).plataformas, ['vagas']);
+  await motor.salvarPerfil({ ...(await motor.obterPerfil()), plataformas: ['vagas', 'solides'] });
+  assert.deepEqual((await motor.obterPerfil()).plataformas, ['vagas', 'solides']);
+  await assert.rejects(motor.decidirFontesNovas('sim' as never), /Pedido inválido/);
+});
+
+test('fontes: ligar uma em Vagas em Vista a tira do aviso; as outras continuam nele', async () => {
+  const { motor } = montarComPerfilAntigo();
+  await motor.salvarPerfil({ ...(await motor.obterPerfil()), plataformas: ['gupy', 'vagas', 'solides'] });
+  assert.deepEqual((await motor.resumoGeral()).fontesNovas, ['empregos', 'himalayas']);
+  // Desligada depois, ela já é conhecida e não volta a ser novidade.
+  await motor.salvarPerfil({ ...(await motor.obterPerfil()), plataformas: ['gupy', 'vagas'] });
+  assert.deepEqual((await motor.resumoGeral()).fontesNovas, ['empregos', 'himalayas']);
+});
+
+test('fontes: uma plataforma que surja em uma versão futura também fica desligada até a decisão', async () => {
+  const antes = montar([simular('gupy', []), simular('vagas', [])]);
+  await antes.motor.salvarPerfil(PERFIL);
+  const depois = montar([simular('gupy', []), simular('vagas', []), simular('solides', [])], undefined, antes.repositorio);
+  assert.deepEqual((await depois.motor.resumoGeral()).fontesNovas, ['solides']);
+  assert.deepEqual((await depois.motor.obterPerfil()).plataformas, ['gupy', 'vagas']);
+});
+
+// --- Vaga colada -------------------------------------------------------------------------
+
+const TEXTO_COLADO = `*Vaga de Analista de Dados*
+
+Empresa de varejo em crescimento busca pessoa para o time de dados.
+Requisitos: SQL, Python e Excel avançado. Diferencial: Power BI.
+Modelo de trabalho híbrido.`;
+
+const colar = (mudancas: Partial<VagaColada> = {}): VagaColada => ({ texto: TEXTO_COLADO, titulo: 'Analista de Dados', ...mudancas });
+
+test('vaga colada: entra como salva, com match e gaps, sem alerta nem notificação', async () => {
+  const gupy = simular('gupy', []);
+  const { motor, notificados, mudancas } = montar([gupy]);
+  await motor.salvarCurriculo(CURRICULO);
+  await motor.salvarPerfil({ ...PERFIL, plataformas: ['gupy'] });
+  mudancas.length = 0;
+
+  const { id, nova } = await motor.analisarVagaColada(colar({ empresa: ' Loja  Exemplo ', local: 'Recife - pe' }));
+  assert.equal(nova, true);
+  assert.deepEqual(mudancas, ['vagas']);
+  const guardada = await motor.obterVaga(id);
+  assert.ok(guardada);
+  assert.deepEqual(
+    [guardada.titulo, guardada.empresa, guardada.local, guardada.modalidade, guardada.status],
+    ['Analista de Dados', 'Loja Exemplo', 'Recife / PE', 'hibrido', 'salva'],
+  );
+  assert.deepEqual(guardada.origens, [{ plataforma: 'manual', url: null }]);
+  assert.equal(guardada.match?.score, 83);
+  assert.equal(guardada.match?.parcial, false);
+  assert.deepEqual(guardada.match?.competenciasFaltantes, ['Power BI']);
+  assert.deepEqual(gupy.detalhes, [], 'nenhuma página é pedida por causa dela');
+
+  // Nem uma busca depois, nem a pessoa tirar a marca de salva, fazem dela um alerta.
+  await motor.definirStatusDaVaga(id, 'nova');
+  await motor.executarBusca();
+  assert.deepEqual(await motor.listarAlertas(), []);
+  assert.deepEqual(notificados, []);
+  assert.deepEqual((await motor.listarVagas({ plataformas: ['manual'] })).map((v) => v.id), [id]);
+  assert.deepEqual(await motor.listarVagas({ plataformas: ['gupy'] }), []);
+  assert.equal((await motor.estadoDaBusca()).ultima?.vagasNovas, 0);
+});
+
+test('vaga colada: colar de novo abre a que já existe e corrige os dados dela, sem mudar a situação', async () => {
+  const { motor } = montar([]);
+  const primeira = await motor.analisarVagaColada(colar());
+  await motor.definirStatusDaVaga(primeira.id, 'candidatado');
+  // O mesmo texto copiado com outros espaços, quebras de linha e maiúsculas, e agora com o link.
+  const outraCopia = `  ${TEXTO_COLADO.replace(/\n+/g, '\r\n\r\n').replaceAll(' ', '\u00a0 ').toUpperCase()}\n`;
+  const segunda = await motor.analisarVagaColada(
+    colar({ texto: outraCopia, titulo: '<b>Cientista</b> de Dados', empresa: 'Acme', url: 'https://vagas.exemplo.com.br/1' }),
+  );
+  assert.deepEqual(segunda, { id: primeira.id, nova: false, outroTexto: false });
+  const guardada = await motor.obterVaga(primeira.id);
+  assert.ok(guardada);
+  assert.deepEqual([guardada.status, guardada.titulo, guardada.empresa], ['candidatado', 'Cientista de Dados', 'Acme']);
+  assert.deepEqual(guardada.origens, [{ plataforma: 'manual', url: 'https://vagas.exemplo.com.br/1' }], 'o link que faltava é guardado');
+  assert.equal((await motor.listarVagas({ texto: 'cientista' })).length, 1, 'a procura usa os dados corrigidos');
+  assert.equal((await motor.listarVagas()).length, 1);
+
+  // "Corrigir dados" volta com o que está guardado; os campos opcionais em branco não apagam nada.
+  const paraCorrigir = dadosParaCorrigir(guardada);
+  assert.ok(paraCorrigir);
+  const corrigida = await motor.analisarVagaColada({ ...paraCorrigir, titulo: 'Analista de BI', empresa: '', local: 'Recife, PE', url: '' });
+  assert.deepEqual(corrigida, { id: primeira.id, nova: false, outroTexto: false });
+  const depois = await motor.obterVaga(primeira.id);
+  assert.deepEqual(
+    [depois?.titulo, depois?.empresa, depois?.local, depois?.origens[0].url, depois?.status],
+    ['Analista de BI', 'Acme', 'Recife / PE', 'https://vagas.exemplo.com.br/1', 'candidatado'],
+  );
+});
+
+test('vaga colada: com a empresa e o título corrigidos, a busca seguinte junta nela', async () => {
+  const gupy = simular('gupy', [vaga('gupy', '1', { empresa: 'Acme', titulo: 'Analista de BI', local: null, descricao: 'SQL.' })]);
+  const { motor } = montar([gupy]);
+  await motor.salvarPerfil({ ...PERFIL, plataformas: ['gupy'] });
+  const { id } = await motor.analisarVagaColada(colar({ titulo: 'Vaga aberta', empresa: 'Acne' }));
+  assert.equal((await motor.analisarVagaColada(colar({ titulo: 'Analista de BI', empresa: 'Acme' }))).id, id);
+  await motor.executarBusca();
+  assert.deepEqual((await motor.listarVagas()).map((v) => [v.id, v.origens.length]), [[id, 2]]);
+});
+
+test('vaga colada: outro anúncio da mesma empresa, com o mesmo título, entra como outra vaga', async () => {
+  const { motor } = montar([]);
+  const primeira = await motor.analisarVagaColada(colar({ empresa: 'Acme' }));
+  const outroAnuncio = 'Mesma empresa e mesmo cargo, mas para outro time: cuidar dos dados de logística, com Power BI e inglês fluente.';
+  const segunda = await motor.analisarVagaColada(colar({ empresa: 'Acme', texto: outroAnuncio }));
+  assert.equal(segunda.nova, true);
+  assert.equal((await motor.obterVaga(segunda.id))?.descricao, outroAnuncio);
+  assert.notEqual((await motor.obterVaga(primeira.id))?.descricao, outroAnuncio);
+  // Cada uma continua reconhecida pelo próprio texto.
+  assert.equal((await motor.analisarVagaColada(colar({ empresa: 'Acme', texto: outroAnuncio }))).id, segunda.id);
+  assert.equal((await motor.analisarVagaColada(colar({ empresa: 'Acme' }))).id, primeira.id);
+
+  // O mesmo anúncio com um pequeno acerto no texto não vira uma terceira vaga, e vale o texto novo.
+  const acertado = `${TEXTO_COLADO}\n${'Atividades: montar relatórios, cuidar dos painéis e atender as áreas da empresa com análises.'}`;
+  const comMais = await motor.analisarVagaColada(colar({ empresa: 'Acme', texto: acertado }));
+  assert.deepEqual(comMais, { id: primeira.id, nova: false, outroTexto: false });
+  assert.match((await motor.obterVaga(primeira.id))?.descricao ?? '', /montar relatórios/);
+});
+
+test('vaga colada: junta com a que uma busca já trouxe, por empresa, título e cidade ou pelo link', async () => {
+  const gupy = simular('gupy', [
+    vaga('gupy', '1', { empresa: 'Acme', descricao: 'Requisitos: SQL.' }),
+    vaga('gupy', '2', { empresa: 'Beta', titulo: 'Cientista de Dados', url: 'https://beta.gupy.io/job/2?jobBoardSource=gupy_portal' }),
+  ]);
+  const { motor } = montar([gupy]);
+  await motor.salvarPerfil({ ...PERFIL, plataformas: ['gupy'] });
+  await motor.executarBusca();
+  const lista = await motor.listarVagas();
+  const acme = lista.find((v) => v.empresa === 'Acme')!;
+  const beta = lista.find((v) => v.empresa === 'Beta')!;
+  await motor.definirStatusDaVaga(acme.id, 'ignorada');
+
+  const pelaChave = await motor.analisarVagaColada(colar({ empresa: 'ACME', local: 'São Paulo/SP' }));
+  // A descrição que vale é a da plataforma, e a pessoa é avisada disso.
+  assert.deepEqual(pelaChave, { id: acme.id, nova: false, outroTexto: true });
+  const juntada = await motor.obterVaga(acme.id);
+  assert.equal(juntada?.status, 'ignorada', 'a situação é da pessoa');
+  assert.equal(juntada?.descricao, 'Requisitos: SQL.');
+  assert.deepEqual(juntada?.origens.map((o) => o.plataforma), ['gupy', 'manual']);
+
+  const peloLink = await motor.analisarVagaColada(
+    colar({ texto: `${TEXTO_COLADO} Texto da outra.`, titulo: 'Vaga aberta!', url: 'https://beta.gupy.io/job/2/?utm_source=grupo' }),
+  );
+  assert.deepEqual(peloLink, { id: beta.id, nova: false, outroTexto: false });
+  assert.match((await motor.obterVaga(beta.id))?.descricao ?? '', /Texto da outra/, 'o texto colado completa a vaga que não tinha descrição');
+
+  // A página inicial de um site não é a página de uma vaga.
+  const semPagina = await motor.analisarVagaColada(colar({ texto: `${TEXTO_COLADO} Terceira.`, url: 'https://beta.gupy.io/' }));
+  assert.equal(semPagina.nova, true);
+});
+
+test('vaga colada: a busca que traz depois a mesma página junta nela, sem alerta nem vaga nova', async () => {
+  const gupy = simular('gupy', [vaga('gupy', '7', { empresa: 'Gama', descricao: 'Requisitos: SQL, Python e Excel.' })]);
+  const { motor, notificados } = montar([gupy]);
+  await motor.salvarCurriculo(CURRICULO);
+  await motor.salvarPerfil({ ...PERFIL, plataformas: ['gupy'] });
+  const { id } = await motor.analisarVagaColada(colar({ url: 'https://empresa.gupy.io/job/7' }));
+  await motor.executarBusca();
+  const [unica, ...outras] = await motor.listarVagas();
+  assert.deepEqual([unica.id, unica.status, outras.length], [id, 'salva', 0]);
+  assert.deepEqual(unica.origens.map((o) => o.plataforma), ['manual', 'gupy']);
+  assert.equal((await motor.estadoDaBusca()).ultima?.vagasNovas, 0);
+  assert.deepEqual([(await motor.listarAlertas()).length, notificados.length], [0, 0]);
+});
+
+test('vaga colada: sem empresa, duas vagas diferentes com o mesmo título não viram uma só', async () => {
+  const { motor } = montar([]);
+  const primeira = await motor.analisarVagaColada(colar());
+  const segunda = await motor.analisarVagaColada(colar({ texto: `${TEXTO_COLADO}\nVaga em outra cidade.`, empresa: '   ' }));
+  const terceira = await motor.analisarVagaColada(colar({ texto: `${TEXTO_COLADO}\nMais uma.`, empresa: 'Confidencial' }));
+  assert.deepEqual([segunda.nova, terceira.nova], [true, true]);
+  assert.equal(new Set([primeira.id, segunda.id, terceira.id]).size, 3);
+  const lista = await motor.listarVagas();
+  assert.deepEqual([...new Set(lista.map((v) => v.empresa))], ['Empresa não informada']);
+});
+
+test('vaga colada: não some por palavra excluída, modalidade ou tempo sem ser vista', async () => {
+  const gupy = simular('gupy', [vaga('gupy', '1', { modalidade: 'hibrido', descricao: 'SQL.' })]);
+  const { motor, relogio } = montar([gupy]);
+  await motor.salvarPerfil({ ...PERFIL, excluir: ['Analista'], modalidades: ['remoto'], plataformas: ['gupy'] });
+  const { id } = await motor.analisarVagaColada(colar());
+  relogio.agora = new Date(relogio.agora.getTime() + 200 * UM_DIA);
+  await motor.executarBusca();
+  assert.deepEqual((await motor.listarVagas()).map((v) => v.id), [id], 'o perfil filtra o que o app procura, não o que a pessoa trouxe');
+  assert.equal((await motor.resumoGeral()).totalVagas, 1);
+});
+
+test('vaga colada: sem currículo fica sem match, e ganha um quando o currículo é carregado', async () => {
+  const { motor } = montar([]);
+  const { id } = await motor.analisarVagaColada(colar());
+  assert.equal((await motor.obterVaga(id))?.match, null);
+  await motor.salvarCurriculo(CURRICULO);
+  assert.ok(((await motor.obterVaga(id))?.match?.score ?? 0) > 0);
+  // Sem competências conhecidas no texto, a análise existe e a nota não.
+  const outra = await motor.analisarVagaColada(colar({ titulo: 'Jardineiro', texto: 'Procuramos pessoa para cuidar do jardim de um condomínio, de segunda a sexta-feira.' }));
+  assert.deepEqual((await motor.obterVaga(outra.id))?.match?.score, null);
+});
+
+test('vaga colada: pedidos fora do combinado são recusados sem gravar nada', async () => {
+  const { motor } = montar([]);
+  const recusas: Array<[unknown, RegExp]> = [
+    [undefined, /Pedido inválido/],
+    [null, /Pedido inválido/],
+    ['texto', /Pedido inválido/],
+    [{ titulo: 'Analista' }, /Pedido inválido/],
+    [colar({ titulo: 5 as never }), /Pedido inválido/],
+    [colar({ url: { href: 'https://exemplo.com/' } as never }), /Pedido inválido/],
+    [colar({ local: null as never }), /Pedido inválido/],
+    [colar({ texto: '  \n ' }), /Cole o texto da vaga/],
+    [colar({ texto: 'Vaga de analista.' }), /curto demais/],
+    [colar({ texto: `<div class="${'x'.repeat(200)}">oi</div>` }), /curto demais/],
+    [colar({ texto: 'a '.repeat(25_001) }), /50 mil caracteres/],
+    [colar({ titulo: ' * ' }), /Informe o título/],
+    [colar({ titulo: 'a'.repeat(151) }), /no máximo 150/],
+    [colar({ url: 'http://exemplo.com/vaga' }), /https/],
+    [colar({ url: 'javascript:alert(1)' }), /https/],
+    [colar({ url: 'https://pessoa:senha@exemplo.com/vaga' }), /https/],
+    [colar({ url: 'https://www.vagas.com.br@exemplo.com/vaga' }), /https/],
+    [colar({ url: `https://exemplo.com/${'a'.repeat(2000)}` }), /https/],
+  ];
+  for (const [pedido, mensagem] of recusas) {
+    await assert.rejects(motor.analisarVagaColada(pedido as VagaColada), mensagem, JSON.stringify(pedido)?.slice(0, 80));
+  }
+  assert.deepEqual(await motor.listarVagas(), []);
+});
+
+test('vaga colada: site conhecido abre direto; desconhecido, só pela função de confirmação e só o link gravado', async () => {
+  const { motor, abertos, confirmados } = montar([simular('gupy', [])]);
+  const conhecida = await motor.analisarVagaColada(colar({ url: 'https://www.linkedin.com/jobs/view/123' }));
+  const desconhecida = await motor.analisarVagaColada(colar({ texto: `${TEXTO_COLADO} B.`, url: 'https://Trabalhe.Exemplo.com.br/vaga?id=9' }));
+  const semLink = await motor.analisarVagaColada(colar({ texto: `${TEXTO_COLADO} C.` }));
+
+  assert.equal(await motor.abrirVaga(conhecida.id), true);
+  assert.equal(await motor.abrirVaga(conhecida.id, 'manual'), true);
+  assert.equal(await motor.abrirVaga(desconhecida.id), false);
+  assert.equal(await motor.abrirVaga(desconhecida.id, 'manual'), false);
+  assert.equal(await motor.abrirVaga(semLink.id), false);
+  assert.deepEqual(abertos, Array(2).fill('https://www.linkedin.com/jobs/view/123'));
+
+  assert.equal(await motor.abrirLinkDaVagaColada(desconhecida.id), true);
+  assert.deepEqual(confirmados, ['https://trabalhe.exemplo.com.br/vaga?id=9']);
+  // A função só aceita o número de uma vaga colada com link: um endereço solto não abre nada.
+  for (const pedido of [semLink.id, 9999, 'https://exemplo.com/', null, undefined, { url: 'https://exemplo.com/' }, [desconhecida.id]]) {
+    assert.equal(await motor.abrirLinkDaVagaColada(pedido as number), false, JSON.stringify(pedido));
+  }
+  assert.equal(confirmados.length, 1);
+});
+
+test('crédito: cada fonte abre a própria página, e o link da Himalayas não dá lugar ao de outra', async () => {
+  const daHimalayas = 'https://himalayas.app/companies/acme/jobs/analista-de-dados';
+  const mesma = { empresa: 'Acme', local: null, descricao: 'SQL e Python.' };
+  const himalayas = simular('himalayas', [vaga('himalayas', 'h1', { ...mesma, url: daHimalayas })]);
+  const gupy = simular('gupy', [vaga('gupy', '1', mesma)]);
+  const { motor, abertos } = montar([gupy, himalayas]);
+  await motor.salvarPerfil({ ...PERFIL, plataformas: ['gupy', 'himalayas'] });
+  await motor.executarBusca();
+  const { id } = await motor.analisarVagaColada(colar({ empresa: 'Acme', url: 'https://acme.exemplo.com/vaga' }));
+  const [unica] = await motor.listarVagas();
+  assert.equal(unica.id, id);
+  assert.deepEqual(unica.origens.map((o) => o.plataforma).sort(), ['gupy', 'himalayas', 'manual']);
+  assert.equal(unica.origens.find((o) => o.plataforma === 'himalayas')?.url, daHimalayas);
+  await motor.abrirVaga(id, 'himalayas');
+  await motor.abrirVaga(id, 'gupy');
+  assert.deepEqual(abertos, [daHimalayas, 'https://empresa.gupy.io/job/1']);
 });

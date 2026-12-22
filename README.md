@@ -6,29 +6,33 @@ App gratuito para Windows que procura vagas por você, compara cada uma com o se
 
 Feito para quem está em busca de recolocação: você carrega o currículo, diz quais cargos procura e o JobHunter passa a buscar sozinho, em segundo plano. Para cada vaga ele mostra o percentual de match e o que falta no seu currículo.
 
-> **Situação:** em desenvolvimento. A primeira versão pública ainda está sendo preparada; quando sair, o instalador ficará na página de [Releases](https://github.com/anielloheronville/jobhunter/releases).
+> **Situação:** versão de teste. A 0.1.0 é a primeira versão pública e está na página de [Releases](https://github.com/anielloheronville/jobhunter/releases), marcada como pré-lançamento. Ela ainda foi pouco usada fora do ambiente de desenvolvimento; se algo falhar, conte em [Issues](https://github.com/anielloheronville/jobhunter/issues), sem colar o currículo nem dados pessoais.
 
 ## O que ele faz
 
 - **Lê o seu currículo** em PDF ou Word (.docx) e identifica suas competências. Você pode corrigir e completar a lista.
-- **Busca vagas na Gupy e no Vagas.com** para até cinco cargos, na frequência que você escolher (de hora em hora, a cada 3 ou 6 horas, uma vez por dia ou só quando você pedir).
+- **Busca vagas em cinco sites:** Gupy, Vagas.com, Sólides Vagas, Empregos.com.br e Himalayas (só vagas remotas). São até cinco cargos, na frequência que você escolher (de hora em hora, a cada 3 ou 6 horas, uma vez por dia ou só quando você pedir), e cada site pode ser ligado ou desligado.
 - **Mostra o match de 0 a 100%** em cada vaga, com as partes da nota à vista: competências, cargo e palavras obrigatórias.
 - **Aponta os gaps:** o que aquela vaga pede e o seu currículo não tem, e também o que o conjunto das vagas do cargo mais pede.
 - **Sugere onde estudar:** para cada competência que falta, atalhos de busca de cursos no Google, YouTube, Coursera e Udemy.
 - **Central de Alertas:** vaga nova que atinge o limite de match que você definiu (80% por padrão) e traz todas as suas palavras obrigatórias vira alerta, com notificação do Windows.
-- **Organiza a sua busca:** salvar, marcar candidatura enviada, ignorar, e filtros por situação, modalidade, plataforma e match mínimo.
-- **Atalho para o LinkedIn:** abre no navegador a pesquisa de vagas do cargo. O app não coleta nada do LinkedIn.
+- **Organiza a sua busca:** salvar, marcar candidatura enviada, ignorar, e filtros por situação, modalidade, fonte e match mínimo.
+- **Atalhos para outros sites:** você escolhe o cargo e o app abre a busca no seu navegador, com a sua própria conta, no LinkedIn, Indeed, Catho, InfoJobs, Google, Trampos, Remotar ou GeekHunter. No SINE e no CIEE ele abre a página de vagas, e o cargo é digitado lá. O app não lê nada desses sites.
+- **Analisar uma vaga:** encontrou uma vaga em outro lugar? Copie o texto do anúncio, cole no app e veja o match e o que falta, como nas vagas que ele mesmo encontra.
 - **Trabalha em segundo plano:** fica no ícone perto do relógio e pode iniciar junto com o Windows. Há horário de silêncio para as notificações.
 - **Senha para abrir o app (opcional):** guardada só neste computador, é pedida ao abrir o app, depois que a janela é fechada e quando a tela do Windows é bloqueada. Você cria, troca ou remove a senha em Configurações.
 
-O JobHunter não se candidata por você. Para cada vaga ele abre a página original, e a candidatura é feita lá.
+O JobHunter não se candidata por você. Cada vaga mostra de que site veio e abre a página original, e a candidatura é feita lá.
 
 ## Seus dados ficam com você
 
 - Currículo, vagas e histórico ficam **só no seu computador**. Não há conta, cadastro nem servidor.
 - O app **não envia o currículo a lugar nenhum** e não tem telemetria.
-- O que sai do computador são os **cargos que você procura**, enviados como termo de busca à Gupy e ao Vagas.com, do mesmo jeito que uma pesquisa feita no site.
-- Os atalhos de cursos e do LinkedIn abrem o seu navegador com a pesquisa pronta: só quando você clica, o nome da competência vai para o site escolhido (Google, YouTube, Coursera ou Udemy) e o cargo vai para o LinkedIn.
+- O que sai do computador são os **cargos que você procura**, enviados como termo de busca aos sites que estiverem ligados entre Gupy, Vagas.com, Sólides Vagas, Empregos.com.br e Himalayas, do mesmo jeito que uma pesquisa feita no site.
+- Quando uma versão nova do app traz mais um site de vagas, ele **começa desligado** para quem já usava o app: os seus cargos só vão para ele se você ligar.
+- Os atalhos de cursos e de outros sites de vagas abrem o seu navegador com a pesquisa pronta: só quando você clica, o nome da competência ou o cargo vai para o site escolhido.
+- O texto que você cola em "Analisar uma vaga" fica só no seu computador. Se você informar o link do anúncio, o app não o acessa: ele serve para você abrir a página depois.
+- O app **não pede a sua conta do LinkedIn** nem de nenhum outro site. O LinkedIn não oferece a busca de vagas a outros aplicativos e pode restringir a conta de quem usa uma ferramenta automática.
 - O match é calculado por regras fixas, no próprio app, a partir de um dicionário de competências. Não há inteligência artificial nem serviço externo no cálculo.
 - A senha do app, opcional, fica só neste computador e nunca em texto puro. Ela **impede abrir o app, mas não criptografa os arquivos**: quem souber onde eles ficam guardados ainda consegue ler os dados por fora do JobHunter. Senha esquecida não tem recuperação; o caminho é apagar os dados do app e começar de novo.
 
@@ -48,14 +52,15 @@ O JobHunter não se candidata por você. Para cada vaga ele abre a página origi
 
 ## Uso responsável das plataformas
 
-O JobHunter é um projeto independente. **Não é afiliado à Gupy, ao Vagas.com nem ao LinkedIn.**
+O JobHunter é um projeto independente. **Não é afiliado à Gupy, ao Vagas.com, à Sólides, ao Empregos.com.br, à Himalayas, ao LinkedIn nem a nenhum outro site citado aqui.**
 
-Ele lê somente páginas públicas de vagas, em ritmo baixo: uma requisição por vez em cada site, com intervalo de alguns segundos, poucas páginas por busca e identificação própria nas requisições. Se uma plataforma recusar as consultas, o app para de consultá-la por 24 horas.
+Ele lê somente o que os sites publicam sem login, em ritmo baixo: uma requisição por vez em cada site, com intervalo de alguns segundos, poucas páginas por busca e identificação própria nas requisições. Na Himalayas, cada cargo é consultado no máximo a cada 6 horas. Se uma plataforma recusar as consultas, o app para de consultá-la por 24 horas.
 
 ## Limitações conhecidas
 
 - Currículo digitalizado como imagem (PDF sem texto) não é lido. Nesse caso, informe as competências à mão na tela Meu Currículo.
 - O match depende do dicionário de competências do app. Termos muito específicos podem não ser reconhecidos; você pode adicioná-los ao seu currículo dentro do app.
+- Anúncios curtos, que citam poucas competências, tendem a receber nota alta. Leia a descrição antes de se animar com um 100%.
 - Quando um site muda o formato das páginas, a busca naquela plataforma pode parar até sair uma versão nova.
 - O Vagas.com pode recusar consultas quando recebe muitas em pouco tempo (aconteceu nos testes). Quando isso acontece, o app pausa essa plataforma por 24 horas, e as vagas dela que ainda não tiveram a descrição lida ficam com a análise preliminar até lá.
 
@@ -90,7 +95,7 @@ npm run dist       # gera o instalador em release/
 npm run fase0      # confere os conectores contra os sites reais (faz requisições de verdade)
 ```
 
-`npm run fase0 -- "analista de dados"` valida a coleta para o cargo informado. Use com moderação.
+`npm run fase0 -- "analista de dados"` valida a coleta para o cargo informado; com `--fontes=solides,himalayas`, consulta só essas fontes. Use com moderação.
 
 ## Testes
 
@@ -107,8 +112,8 @@ Os testes dos conectores usam respostas gravadas dos sites. Essas gravações s�
 ```
 jobhunter/
 ├── core/                 # o motor do app, sem depender do Electron
-│   ├── adapters/         # conectores das plataformas (Gupy, Vagas.com)
-│   ├── coleta/           # cliente de rede com limites, validação de links, limpeza de texto
+│   ├── adapters/         # conectores das plataformas (Gupy, Vagas.com, Sólides, Empregos.com.br, Himalayas)
+│   ├── coleta/           # cliente de rede com limites, validação de links, atalhos de busca, limpeza de texto
 │   ├── database/         # SQLite local: esquema, repositório, deduplicação
 │   ├── match/            # dicionário, cálculo do match, seções da descrição, gaps
 │   ├── servicos/         # agendamento das buscas

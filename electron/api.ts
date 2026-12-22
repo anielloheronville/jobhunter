@@ -16,10 +16,13 @@ import type {
   NovaSenha,
   PerfilBusca,
   Plataforma,
+  ResultadoDaVagaColada,
   ResultadoDoDesbloqueio,
   ResumoGeral,
   Rota,
+  SiteDeBusca,
   StatusVaga,
+  VagaColada,
   VagaListada,
   VagaRegistro,
 } from '../core/dominio.ts';
@@ -37,8 +40,21 @@ export interface ApiJobHunter {
    * passa para "visualizada". Devolve `false` se o link for recusado.
    */
   abrirVaga(id: number, plataforma?: Plataforma): Promise<boolean>;
-  /** Abre no navegador a busca de vagas do LinkedIn para o cargo informado. */
-  abrirBuscaNoLinkedin(cargo: string): Promise<boolean>;
+  /**
+   * Abre o link de uma vaga colada que aponta para um site que o app não conhece. Só deve ser
+   * chamada depois de a pessoa ver o endereço inteiro e confirmar. O endereço aberto é o que está
+   * gravado na vaga: a interface manda só o número dela. Devolve `false` se não houver o que abrir.
+   */
+  abrirLinkDaVagaColada(id: number): Promise<boolean>;
+  /**
+   * Guarda como salva e analisa a vaga cujo texto a pessoa colou. Colar uma vaga que as buscas já
+   * trouxeram devolve a que já existe, com `nova: false`. Colar de novo o mesmo texto também, e
+   * corrige o título, a empresa, a cidade e o link da vaga que só veio da pessoa.
+   * Rejeita, com mensagem para a pessoa, texto ou título fora do tamanho e link que não serve.
+   */
+  analisarVagaColada(dados: VagaColada): Promise<ResultadoDaVagaColada>;
+  /** Abre no navegador a busca do cargo em um dos sites de atalho. O app não lê nada deles. */
+  abrirBuscaNoSite(site: SiteDeBusca, cargo: string): Promise<boolean>;
 
   // Alertas
   listarAlertas(): Promise<Alerta[]>;
@@ -61,6 +77,11 @@ export interface ApiJobHunter {
   // Vagas em Vista
   obterPerfil(): Promise<PerfilBusca>;
   salvarPerfil(perfil: PerfilBusca): Promise<PerfilBusca>;
+  /**
+   * Responde ao aviso de fontes novas (`ResumoGeral.fontesNovas`): liga todas ou as deixa
+   * desligadas. Nos dois casos o aviso não volta a aparecer. Devolve o perfil como ficou.
+   */
+  decidirFontesNovas(ligar: boolean): Promise<PerfilBusca>;
 
   // Análise de gaps do cargo pretendido
   analiseDeGaps(): Promise<AnaliseDeGaps>;
@@ -120,7 +141,9 @@ export const FUNCOES_PERMITIDAS = [
   'obterVaga',
   'definirStatusDaVaga',
   'abrirVaga',
-  'abrirBuscaNoLinkedin',
+  'abrirLinkDaVagaColada',
+  'analisarVagaColada',
+  'abrirBuscaNoSite',
   'listarAlertas',
   'marcarAlertaComoLido',
   'marcarTodosOsAlertasComoLidos',
@@ -133,6 +156,7 @@ export const FUNCOES_PERMITIDAS = [
   'sugerirCompetencias',
   'obterPerfil',
   'salvarPerfil',
+  'decidirFontesNovas',
   'analiseDeGaps',
   'abrirCursos',
   'estadoDaBusca',

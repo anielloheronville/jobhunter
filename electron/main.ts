@@ -16,10 +16,13 @@ import type { IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { chamadaPermitida, criarAcesso } from '../core/acesso.ts';
 import type { Acesso } from '../core/acesso.ts';
+import { criarAdaptadorEmpregos } from '../core/adapters/empregos.ts';
 import { criarAdaptadorGupy } from '../core/adapters/gupy.ts';
+import { criarAdaptadorHimalayas } from '../core/adapters/himalayas.ts';
+import { criarAdaptadorSolides } from '../core/adapters/solides.ts';
 import { criarAdaptadorVagas } from '../core/adapters/vagas.ts';
 import { criarClienteHttp, USER_AGENT_PADRAO } from '../core/coleta/http.ts';
-import { linkPermitido } from '../core/coleta/links.ts';
+import { lerLinkSeguro, linkPermitido } from '../core/coleta/links.ts';
 import { abrirBanco } from '../core/database/banco.ts';
 import type { Banco } from '../core/database/banco.ts';
 import { criarRepositorio } from '../core/database/repositorio.ts';
@@ -100,10 +103,28 @@ const notificacoesEmitidas = criarRegistroDeNotificacoes();
 
 const caminhoDoIcone = () => path.join(__dirname, '..', 'recursos', 'icone.png');
 
-function abrirExterno(url: string): boolean {
-  if (!linkPermitido(url)) return false;
+function abrirNoNavegador(url: string): boolean {
+  // Em testes automatizados o endereço só é registrado: nada abre no navegador de quem testa.
+  if (emRoteiroDeTeste()) {
+    console.log('[roteiro] abriria no navegador =>', url);
+    return true;
+  }
   void shell.openExternal(url);
   return true;
+}
+
+/** Abre no navegador os endereços dos sites que o app conhece; qualquer outro é recusado. */
+function abrirExterno(url: string): boolean {
+  return linkPermitido(url) && abrirNoNavegador(url);
+}
+
+/**
+ * A única saída para um site desconhecido. O endereço vem do motor, que o lê da vaga colada
+ * gravada no banco, depois de a pessoa ver o endereço inteiro na tela e confirmar.
+ */
+function abrirLinkConfirmado(url: string): boolean {
+  const link = lerLinkSeguro(url);
+  return link !== null && abrirNoNavegador(link.href);
 }
 
 function mostrarJanela(rota?: Rota): void {
@@ -381,15 +402,22 @@ function criarMotorDoApp(repositorioDoApp: Repositorio): Motor {
   // O app se identifica pelo nome e pela versão. Só fora da versão empacotada (testes e
   // desenvolvimento) a identificação pode ser trocada por uma variável de ambiente.
   const identificacaoDeTeste = app.isPackaged ? undefined : process.env.JOBHUNTER_UA;
-  const http = criarClienteHttp({
-    userAgent: identificacaoDeTeste || `${USER_AGENT_PADRAO}/${app.getVersion()}`,
-    fetchImpl: buscarNaRede,
-  });
+  const userAgent = identificacaoDeTeste || `${USER_AGENT_PADRAO}/${app.getVersion()}`;
+  const http = criarClienteHttp({ userAgent, fetchImpl: buscarNaRede });
+  // A Sólides pede o nome e a versão também no corpo do pedido: são os mesmos do cabeçalho.
+  const [, nome = USER_AGENT_PADRAO, versao = app.getVersion()] = /^\s*([^\s/]+)(?:\/(\S+))?/.exec(userAgent) ?? [];
   return criarMotor({
     repositorio: repositorioDoApp,
     dicionario: criarDicionario(dadosDoDicionario as DadosDoDicionario),
-    adaptadores: [criarAdaptadorGupy(http), criarAdaptadorVagas(http)],
+    adaptadores: [
+      criarAdaptadorGupy(http),
+      criarAdaptadorVagas(http),
+      criarAdaptadorSolides(http, { nome, versao }),
+      criarAdaptadorEmpregos(http),
+      criarAdaptadorHimalayas(http),
+    ],
     abrirExterno,
+    abrirLinkConfirmado,
     aoMudar: (assunto: AssuntoDeMudanca) => {
       janela?.webContents.send(CANAL_DE_MUDANCA, assunto);
       if (assunto === 'alertas') void atualizarBandeja();

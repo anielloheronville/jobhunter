@@ -1,6 +1,10 @@
 // Contrato comum a todos os conectores de plataformas de vagas.
 
-export type Plataforma = 'gupy' | 'vagas';
+/** Plataformas que o app consulta sozinho, cada uma com o seu conector. */
+export type PlataformaDeBusca = 'gupy' | 'vagas' | 'solides' | 'empregos' | 'himalayas';
+
+/** De onde uma vaga veio. `manual` é a vaga cujo texto a pessoa colou no app. */
+export type Plataforma = PlataformaDeBusca | 'manual';
 
 export type Modalidade = 'remoto' | 'hibrido' | 'presencial';
 
@@ -43,7 +47,7 @@ export interface ResultadoBusca {
 }
 
 export interface Adaptador {
-  plataforma: Plataforma;
+  plataforma: PlataformaDeBusca;
   buscar(filtro: FiltroBusca): Promise<ResultadoBusca>;
   /** Completa a vaga com a descrição integral. Não faz requisição se ela já estiver preenchida. */
   detalhar(vaga: Vaga): Promise<Vaga>;

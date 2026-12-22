@@ -1,6 +1,7 @@
 // Todas as leituras e gravações do banco passam por aqui.
 
 import type { Vaga } from '../adapters/tipos.ts';
+import { lerLinkSeguro } from '../coleta/links.ts';
 import type {
   Alerta,
   AnaliseMatch,
@@ -9,6 +10,7 @@ import type {
   OrigemDaVaga,
   PerfilBusca,
   Plataforma,
+  PlataformaDeBusca,
   ResultadoDaExecucao,
   ResumoExecucao,
   StatusVaga,
@@ -18,7 +20,7 @@ import type {
 import { normalizar, prepararParaBusca } from '../match/normalizacao.ts';
 import { emTransacao } from './banco.ts';
 import type { Banco } from './banco.ts';
-import { chaveDeDeduplicacao } from './deduplicacao.ts';
+import { chaveDeDeduplicacao, chaveDoAnuncio, cidadeNormalizada, empresaIdentificada, mesmoAnuncio } from './deduplicacao.ts';
 
 type Valor = string | number | null;
 
@@ -42,6 +44,24 @@ const LIMITE_DE_ALERTAS_LISTADOS = 200;
  */
 const PRAZO_PARA_VAGA_REABERTA_MS = 45 * 24 * 60 * 60 * 1000;
 
+/**
+ * Plataformas cujas vagas saem das listas quando o prazo acaba. Na Himalayas o prazo é o dia em
+ * que a vaga sai do ar. Nas outras plataformas ele é informado pela empresa, e a vaga continua na
+ * lista com o aviso "Prazo encerrado": quem decide se ainda vale abrir o anúncio é a pessoa.
+ */
+const ENCERRAM_NO_PRAZO: readonly Plataforma[] = ['himalayas'];
+const LISTA_DAS_QUE_ENCERRAM = ENCERRAM_NO_PRAZO.map((plataforma) => `'${plataforma}'`).join(', ');
+
+/** A vaga também veio de uma plataforma cujo prazo é informado pela empresa. */
+const temPrazoDaEmpresa = (id: string) => `EXISTS (SELECT 1 FROM vaga_origens p
+  WHERE p.vaga_id = ${id} AND p.plataforma NOT IN ('manual', ${LISTA_DAS_QUE_ENCERRAM}))`;
+
+/** A vaga só existe porque a pessoa a colou: nenhuma busca a trouxe. */
+const SO_COLADA = "NOT EXISTS (SELECT 1 FROM vaga_origens p WHERE p.vaga_id = v.id AND p.plataforma <> 'manual')";
+
+/** O texto da vaga ainda está por vir da página dela: não há nenhum, ou há só o que a pessoa colou. */
+const SEM_DESCRICAO = '(v.descricao IS NULL OR v.descricao_provisoria = 1)';
+
 interface LinhaDeVaga {
   id: number;
   titulo: string;
@@ -63,7 +83,7 @@ interface LinhaDeVaga {
 const COLUNAS_DA_LISTAGEM = `
   v.id, v.titulo, v.empresa, v.local, v.modalidade, v.nivel, v.publicada_em, v.prazo, v.salario,
   v.resumo, v.status, v.analise, v.vista_primeiro_em,
-  (SELECT json_group_array(json_object('plataforma', o.plataforma, 'url', o.url) ORDER BY o.rowid)
+  (SELECT json_group_array(json_object('plataforma', o.plataforma, 'url', NULLIF(o.url, '')) ORDER BY o.rowid)
      FROM vaga_origens o WHERE o.vaga_id = v.id) AS origens`;
 
 function paraVagaListada(linha: LinhaDeVaga): VagaListada {
@@ -86,9 +106,56 @@ function paraVagaListada(linha: LinhaDeVaga): VagaListada {
 }
 
 /**
- * Condições que tiram da vista as vagas fora do perfil de busca: título com palavra a
- * excluir, ou modalidade conhecida e diferente das escolhidas.
+ * Endereço de uma página sem o que não a identifica: os parâmetros (de onde veio o clique, por
+ * exemplo) e a barra do fim. `null` para a página inicial de um site, que não é a de uma vaga.
  */
+function paginaDoLink(url: string): string | null {
+  const lido = lerLinkSeguro(url);
+  const caminho = lido?.pathname.replace(/\/+$/, '');
+  return lido && caminho ? `${lido.origin}${caminho}` : null;
+}
+
+/** Vaga guardada com o mesmo título de outra, com o que é preciso para saber se é o mesmo anúncio. */
+interface VagaDeMesmoTitulo {
+  id: number;
+  empresa: string;
+  local: string | null;
+  texto: string | null;
+  so_colada: number;
+  /** Links dos anúncios dela, em uma lista JSON. */
+  links: string;
+}
+
+/** O que decide quais vagas aparecem nas listas e entram nas contagens. */
+export interface Visao {
+  perfil: PerfilBusca;
+  /** Data de hoje no horário local (AAAA-MM-DD), para saber quais prazos já acabaram. */
+  hoje: string;
+}
+
+/**
+ * Condições que tiram vagas da vista. Todas as listas e contagens usam as mesmas.
+ *
+ * Fora do perfil de busca: título com palavra a excluir, ou modalidade conhecida e diferente das
+ * escolhidas. A vaga colada fica de fora desta regra: o perfil filtra o que o app procura, e
+ * essa quem trouxe foi a própria pessoa.
+ *
+ * Prazo encerrado: só as vagas que vieram apenas de plataformas que pedem isso, menos as que a
+ * pessoa salvou ou em que se candidatou.
+ */
+function condicoesDeVista({ perfil, hoje }: Visao): { sql: string[]; valores: Valor[] } {
+  const { sql: doPerfil, valores } = condicoesDoPerfil(perfil);
+  const sql: string[] = [];
+  if (doPerfil.length > 0) {
+    sql.push(`((${doPerfil.join(' AND ')})
+      OR EXISTS (SELECT 1 FROM vaga_origens m WHERE m.vaga_id = v.id AND m.plataforma = 'manual'))`);
+  }
+  sql.push(`(v.prazo IS NULL OR v.prazo >= ? OR v.status IN ('salva', 'candidatado')
+    OR EXISTS (SELECT 1 FROM vaga_origens p WHERE p.vaga_id = v.id AND p.plataforma NOT IN (${LISTA_DAS_QUE_ENCERRAM})))`);
+  return { sql, valores: [...valores, hoje] };
+}
+
+/** A parte do perfil de busca nas condições de vista; vazia quando o perfil não filtra nada. */
 function condicoesDoPerfil(perfil: PerfilBusca): { sql: string[]; valores: Valor[] } {
   const sql: string[] = [];
   const valores: Valor[] = [];
@@ -128,51 +195,191 @@ export interface VagaSemDescricao {
 
 export function criarRepositorio(banco: Banco) {
   const origemExistente = banco.prepare('SELECT vaga_id FROM vaga_origens WHERE plataforma = ? AND id_externo = ?');
-  const vagaPorChave = banco.prepare('SELECT id, vista_por_ultimo_em FROM vagas WHERE chave = ?');
+  const vagaPorChave = banco.prepare(`SELECT v.id, v.vista_por_ultimo_em, ${SO_COLADA} AS so_colada FROM vagas v WHERE v.chave = ?`);
   const trocarChave = banco.prepare('UPDATE vagas SET chave = ? WHERE id = ?');
   const inserirVaga = banco.prepare(`
     INSERT INTO vagas (chave, titulo, empresa, titulo_norm, busca_norm, local, modalidade, nivel, publicada_em,
-                       prazo, salario, resumo, descricao, vista_primeiro_em, vista_por_ultimo_em)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+                       prazo, salario, resumo, descricao, descricao_provisoria, vista_primeiro_em, vista_por_ultimo_em, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const inserirOrigem = banco.prepare('INSERT INTO vaga_origens (plataforma, id_externo, vaga_id, url) VALUES (?, ?, ?, ?)');
-  // Uma segunda origem ou uma nova passagem só completa o que estava vazio.
+  // Uma segunda origem ou uma nova passagem só completa o que estava vazio. A descrição e o prazo
+  // têm regras próprias, a seguir.
   const completarVaga = banco.prepare(`
     UPDATE vagas SET
       local = COALESCE(local, ?), modalidade = COALESCE(modalidade, ?), nivel = COALESCE(nivel, ?),
-      publicada_em = COALESCE(publicada_em, ?), prazo = COALESCE(prazo, ?), salario = COALESCE(salario, ?),
-      resumo = COALESCE(resumo, ?), descricao = COALESCE(descricao, ?), vista_por_ultimo_em = ?
+      publicada_em = COALESCE(publicada_em, ?), salario = COALESCE(salario, ?), resumo = COALESCE(resumo, ?),
+      vista_por_ultimo_em = ?
     WHERE id = ?`);
 
-  function registrarVaga(vaga: Vaga, agora: string): ResultadoDoRegistro {
+  // A descrição de uma plataforma toma o lugar do texto que a pessoa colou, que pode ser só um
+  // trecho do anúncio, a não ser que o dela seja o mais completo. Depois disso não muda mais.
+  const receberDescricao = banco.prepare(`
+    UPDATE vagas AS v SET
+      descricao = CASE WHEN length(v.descricao) > length(?1) THEN v.descricao ELSE ?1 END, descricao_provisoria = 0
+    WHERE v.id = ?2 AND ${SEM_DESCRICAO}`);
+  const receberTextoColado = banco.prepare(
+    'UPDATE vagas SET descricao = ?, descricao_provisoria = 1 WHERE id = ? AND descricao IS NULL',
+  );
+
+  // Onde o prazo tira a vaga da lista, ele é o dia em que o anúncio sai do ar, e não o fim das
+  // inscrições. Ele só vale enquanto a vaga não vem de outra plataforma, e vale sempre o mais
+  // recente: um anúncio renovado continuaria escondido pela data antiga.
+  const trocarPrazoDoAnuncio = banco.prepare(`UPDATE vagas SET prazo = ? WHERE id = ? AND NOT ${temPrazoDaEmpresa('vagas.id')}`);
+  const completarPrazo = banco.prepare('UPDATE vagas SET prazo = COALESCE(prazo, ?) WHERE id = ?');
+  const esquecerPrazoDoAnuncio = banco.prepare(
+    `UPDATE vagas SET prazo = NULL WHERE id = ?1 AND NOT ${temPrazoDaEmpresa('vagas.id')} AND ${temPrazoDaEmpresa('?2')}`,
+  );
+
+  const regravarColada = banco.prepare(`
+    UPDATE vagas SET titulo = ?, empresa = ?, titulo_norm = ?, busca_norm = ?, local = ?,
+                     modalidade = COALESCE(?, modalidade), descricao = ?, descricao_provisoria = 1, vista_por_ultimo_em = ?
+    WHERE id = ?`);
+  // A chave que já é de outra vaga continua com ela.
+  const trocarChaveSeLivre = banco.prepare('UPDATE OR IGNORE vagas SET chave = ? WHERE id = ?');
+
+  const deMesmoTitulo = (condicao: string) =>
+    banco.prepare(`
+      SELECT v.id, v.empresa, v.local, COALESCE(v.descricao, v.resumo) AS texto, ${SO_COLADA} AS so_colada,
+             (SELECT json_group_array(o.url) FROM vaga_origens o WHERE o.vaga_id = v.id) AS links
+      FROM vagas v WHERE v.titulo_norm = ? AND v.vista_por_ultimo_em >= ? ${condicao}
+      ORDER BY v.vista_por_ultimo_em, v.id`);
+  const vagasDeMesmoTitulo = deMesmoTitulo('');
+  const coladasDeMesmoTitulo = deMesmoTitulo("AND v.id IN (SELECT vaga_id FROM vaga_origens WHERE plataforma = 'manual')");
+
+  // A mesma página informada pela pessoa e trazida por uma busca é a mesma vaga, ainda que o título
+  // ou a empresa tenham sido escritos de outro jeito. `substr` só adianta a triagem; quem decide é
+  // `vagaDaMesmaPagina`.
+  const linksDasPlataformas = banco.prepare(
+    "SELECT vaga_id, url FROM vaga_origens WHERE plataforma <> 'manual' AND substr(url, 1, length(?1)) = ?1 ORDER BY rowid DESC",
+  );
+  const linksDasColadas = banco.prepare(
+    "SELECT vaga_id, url FROM vaga_origens WHERE plataforma = 'manual' AND substr(url, 1, length(?1)) = ?1 ORDER BY rowid DESC",
+  );
+  const trocarLink = banco.prepare('UPDATE vaga_origens SET url = ? WHERE plataforma = ? AND id_externo = ?');
+
+  /**
+   * Procura a vaga pelo endereço da página dela: uma vaga colada, entre as que vieram das
+   * plataformas; uma vaga de plataforma, entre as coladas.
+   */
+  function vagaDaMesmaPagina({ plataforma, url }: Vaga): number | undefined {
+    const pagina = paginaDoLink(url);
+    if (pagina === null) return undefined;
+    const candidatas = (plataforma === 'manual' ? linksDasPlataformas : linksDasColadas).all(pagina) as unknown as Array<{
+      vaga_id: number;
+      url: string;
+    }>;
+    return candidatas.find((origem) => paginaDoLink(origem.url) === pagina)?.vaga_id;
+  }
+
+  /**
+   * Procura a vaga pelo texto do anúncio, para a vaga colada sem a empresa ou a cidade: entre as de
+   * mesmo título, a que traz a mesma descrição. Uma vaga de plataforma só é procurada assim entre
+   * as coladas; as das outras plataformas são reconhecidas pela chave.
+   */
+  function vagaDoMesmoAnuncio(vaga: Vaga, agora: string): number | undefined {
+    const texto = vaga.descricao ?? vaga.resumo;
+    if (texto === null) return undefined;
+    const colada = vaga.plataforma === 'manual';
+    const cidade = cidadeNormalizada(vaga.local);
+    const desde = new Date(new Date(agora).getTime() - PRAZO_PARA_VAGA_REABERTA_MS).toISOString();
+    const candidatas = (colada ? vagasDeMesmoTitulo : coladasDeMesmoTitulo)
+      .all(prepararParaBusca(vaga.titulo), desde) as unknown as VagaDeMesmoTitulo[];
+    const iguais = candidatas.filter((outra) => {
+      const cidadeDaOutra = cidadeNormalizada(outra.local);
+      const outraCidade = cidade !== '' && cidadeDaOutra !== '' && cidade !== cidadeDaOutra;
+      return !outraCidade && outra.texto !== null && mesmoAnuncio(texto, outra.texto);
+    });
+    const soColadas = iguais.filter((outra) => outra.so_colada === 1);
+    if (!colada) return soColadas.at(-1)?.id;
+
+    // A empresa publica o mesmo texto para várias cidades: não há como saber de qual a pessoa copiou.
+    const dePlataforma = iguais.filter((outra) => outra.so_colada === 0);
+    if (new Set(dePlataforma.map((outra) => cidadeNormalizada(outra.local))).size === 1) return dePlataforma.at(-1)?.id;
+
+    // Entre duas coladas, um texto parecido ainda pode ser de outra empresa ou de outro anúncio dela.
+    if (!empresaIdentificada(vaga.empresa)) return undefined;
+    const pagina = paginaDoLink(vaga.url);
+    return soColadas.findLast((outra) => {
+      const paginas = (JSON.parse(outra.links) as string[]).map(paginaDoLink).filter((lida) => lida !== null);
+      const outroLink = pagina !== null && paginas.length > 0 && !paginas.includes(pagina);
+      return !outroLink && normalizar(outra.empresa) === normalizar(vaga.empresa);
+    })?.id;
+  }
+
+  /** Procura a vaga pela empresa, pelo título e pela cidade. */
+  function vagaDaMesmaChave(vaga: Vaga, agora: string): number | undefined {
+    const chave = chaveDeDeduplicacao(vaga);
+    const mesma = vagaPorChave.get(chave) as { id: number; vista_por_ultimo_em: string; so_colada: number } | undefined;
+    if (!mesma) return undefined;
+    // Para duas vagas coladas isto não basta: quem decide é o texto (`vagaDoMesmoAnuncio`). Juntar
+    // dois anúncios diferentes descartaria um dos textos que a pessoa quis analisar.
+    if (vaga.plataforma === 'manual' && mesma.so_colada === 1) return undefined;
+    const parada = new Date(agora).getTime() - new Date(mesma.vista_por_ultimo_em).getTime() > PRAZO_PARA_VAGA_REABERTA_MS;
+    if (!parada) return mesma.id;
+    // A vaga foi reaberta com outro anúncio. O registro antigo fica com o seu histórico
+    // (situação, alerta, descrição da época) e libera a chave para o anúncio novo.
+    trocarChave.run(`${chave}#anterior#${mesma.id}`, mesma.id);
+    return undefined;
+  }
+
+  /**
+   * Colar de novo uma vaga que só veio da pessoa é o jeito de corrigi-la: vale o que ela informou
+   * por último. O campo opcional deixado em branco não apaga o que já se sabia.
+   */
+  function atualizarColada(vaga: Vaga, id: number, agora: string): void {
+    const atual = banco.prepare('SELECT empresa, local FROM vagas WHERE id = ?').get(id) as { empresa: string; local: string | null };
+    const empresa = empresaIdentificada(vaga.empresa) ? vaga.empresa : atual.empresa;
+    const local = vaga.local ?? atual.local;
+    regravarColada.run(vaga.titulo, empresa, prepararParaBusca(vaga.titulo), prepararParaBusca(`${vaga.titulo} ${empresa}`),
+      local, vaga.modalidade, vaga.descricao, agora, id);
+    trocarChaveSeLivre.run(chaveDeDeduplicacao({ ...vaga, empresa, local }), id);
+  }
+
+  /** Junta um anúncio a uma vaga que já está no banco. */
+  function juntar(vaga: Vaga, id: number, agora: string, origemNova: boolean): void {
+    const colada = vaga.plataforma === 'manual';
+    if (ENCERRAM_NO_PRAZO.includes(vaga.plataforma)) {
+      if (vaga.prazo !== null) trocarPrazoDoAnuncio.run(vaga.prazo, id);
+    } else {
+      // A primeira plataforma com prazo da empresa apaga o que havia, que era só o do anúncio.
+      if (origemNova && !colada) trocarPrazoDoAnuncio.run(vaga.prazo, id);
+      completarPrazo.run(vaga.prazo, id);
+    }
+
+    if (origemNova) inserirOrigem.run(vaga.plataforma, vaga.idExterno, id, vaga.url);
+    // O endereço de uma plataforma não muda; o da vaga colada é o último que a pessoa informou.
+    else if (colada && vaga.url !== '') trocarLink.run(vaga.url, vaga.plataforma, vaga.idExterno);
+
+    const { so_colada: soColada } = banco.prepare(`SELECT ${SO_COLADA} AS so_colada FROM vagas v WHERE v.id = ?`).get(id) as { so_colada: number };
+    if (soColada === 1) {
+      atualizarColada(vaga, id, agora);
+      return;
+    }
+    completarVaga.run(vaga.local, vaga.modalidade, vaga.nivel, vaga.publicadaEm, vaga.salario, vaga.resumo, agora, id);
+    if (vaga.descricao !== null) (colada ? receberTextoColado : receberDescricao).run(vaga.descricao, id);
+  }
+
+  /**
+   * Guarda uma vaga, ou junta à que já existe. `status` vale só para a vaga que ainda não estava
+   * no banco: a situação de uma vaga conhecida é da pessoa e não muda aqui.
+   */
+  function registrarVaga(vaga: Vaga, agora: string, status: StatusVaga = 'nova'): ResultadoDoRegistro {
     return emTransacao(banco, () => {
-      const completar = (id: number) =>
-        completarVaga.run(vaga.local, vaga.modalidade, vaga.nivel, vaga.publicadaEm, vaga.prazo, vaga.salario,
-          vaga.resumo, vaga.descricao, agora, id);
-
       const conhecida = origemExistente.get(vaga.plataforma, vaga.idExterno) as { vaga_id: number } | undefined;
-      if (conhecida) {
-        completar(conhecida.vaga_id);
-        return { id: conhecida.vaga_id, nova: false };
+      const existente =
+        conhecida?.vaga_id ?? vagaDaMesmaPagina(vaga) ?? vagaDoMesmoAnuncio(vaga, agora) ?? vagaDaMesmaChave(vaga, agora);
+      if (existente !== undefined) {
+        juntar(vaga, existente, agora, conhecida === undefined);
+        return { id: existente, nova: false };
       }
 
+      // Uma vaga colada pode ter a mesma empresa, título e cidade de outra: ela fica com chave própria.
       const chave = chaveDeDeduplicacao(vaga);
-      const mesma = vagaPorChave.get(chave) as { id: number; vista_por_ultimo_em: string } | undefined;
-      if (mesma) {
-        const parada = new Date(agora).getTime() - new Date(mesma.vista_por_ultimo_em).getTime() > PRAZO_PARA_VAGA_REABERTA_MS;
-        if (!parada) {
-          inserirOrigem.run(vaga.plataforma, vaga.idExterno, mesma.id, vaga.url);
-          completar(mesma.id);
-          return { id: mesma.id, nova: false };
-        }
-        // A vaga foi reaberta com outro anúncio. O registro antigo fica com o seu histórico
-        // (situação, alerta, descrição da época) e libera a chave para o anúncio novo.
-        trocarChave.run(`${chave}#anterior#${mesma.id}`, mesma.id);
-      }
-
       const { lastInsertRowid } = inserirVaga.run(
-        chave, vaga.titulo, vaga.empresa, prepararParaBusca(vaga.titulo),
+        vagaPorChave.get(chave) ? chaveDoAnuncio(vaga) : chave, vaga.titulo, vaga.empresa, prepararParaBusca(vaga.titulo),
         prepararParaBusca(`${vaga.titulo} ${vaga.empresa}`), vaga.local, vaga.modalidade, vaga.nivel,
-        vaga.publicadaEm, vaga.prazo, vaga.salario, vaga.resumo, vaga.descricao, agora, agora,
+        vaga.publicadaEm, vaga.prazo, vaga.salario, vaga.resumo, vaga.descricao, vaga.plataforma === 'manual' ? 1 : 0,
+        agora, agora, status,
       );
       const id = Number(lastInsertRowid);
       inserirOrigem.run(vaga.plataforma, vaga.idExterno, id, vaga.url);
@@ -204,6 +411,9 @@ export function criarRepositorio(banco: Banco) {
       const desfeitos: Array<{ removida: number; mantida: number }> = [];
       for (const par of pares) {
         if (desfeitos.some((desfeito) => desfeito.removida === par.removida)) continue;
+        // O prazo que era só o do anúncio dá lugar ao da empresa, se um dos dois registros o tem.
+        esquecerPrazoDoAnuncio.run(par.removida, par.mantida);
+        esquecerPrazoDoAnuncio.run(par.mantida, par.removida);
         // O que o anúncio novo trouxe e faltava no antigo é aproveitado, como em uma segunda origem.
         // As colunas do registro alterado levam o nome da tabela: sem ele, o SQLite não sabe se
         // "local" é a do registro antigo ou a do novo.
@@ -213,7 +423,8 @@ export function criarRepositorio(banco: Banco) {
               local = COALESCE(vagas.local, n.local), modalidade = COALESCE(vagas.modalidade, n.modalidade),
               nivel = COALESCE(vagas.nivel, n.nivel), publicada_em = COALESCE(vagas.publicada_em, n.publicada_em),
               prazo = COALESCE(vagas.prazo, n.prazo), salario = COALESCE(vagas.salario, n.salario),
-              resumo = COALESCE(vagas.resumo, n.resumo), descricao = COALESCE(vagas.descricao, n.descricao)
+              resumo = COALESCE(vagas.resumo, n.resumo), descricao = COALESCE(vagas.descricao, n.descricao),
+              descricao_provisoria = iif(vagas.descricao IS NULL, n.descricao_provisoria, vagas.descricao_provisoria)
             FROM (SELECT * FROM vagas WHERE id = ?) AS n WHERE vagas.id = ?`)
           .run(par.removida, par.mantida);
         banco.prepare('UPDATE vaga_origens SET vaga_id = ? WHERE vaga_id = ?').run(par.mantida, par.removida);
@@ -225,8 +436,8 @@ export function criarRepositorio(banco: Banco) {
     });
   }
 
-  function listarVagas(filtro: FiltroDeVagas, perfil: PerfilBusca): VagaListada[] {
-    const { sql, valores } = condicoesDoPerfil(perfil);
+  function listarVagas(filtro: FiltroDeVagas, visao: Visao): VagaListada[] {
+    const { sql, valores } = condicoesDeVista(visao);
 
     const status = filtro.status ?? (['nova', 'visualizada', 'salva', 'candidatado'] satisfies StatusVaga[]);
     if (status.length === 0) return [];
@@ -282,7 +493,7 @@ export function criarRepositorio(banco: Banco) {
         SELECT v.id, v.titulo, v.empresa, v.local, v.modalidade, v.nivel, v.publicada_em, v.prazo, v.salario,
                v.resumo, v.detalhe_tentativas, o.plataforma, o.id_externo, o.url
         FROM vagas v JOIN vaga_origens o ON o.vaga_id = v.id
-        WHERE v.id = ? AND v.descricao IS NULL AND v.detalhe_tentativas < ? AND v.detalhe_erros < ?`)
+        WHERE v.id = ? AND ${SEM_DESCRICAO} AND v.detalhe_tentativas < ? AND v.detalhe_erros < ?`)
       .all(id, MAXIMO_DE_TENTATIVAS_DE_DETALHE, MAXIMO_DE_ERROS_DE_DETALHE) as unknown as LinhaParaDetalhar[];
     return linhas.map(paraVagaSemDescricao);
   }
@@ -294,13 +505,13 @@ export function criarRepositorio(banco: Banco) {
    * algumas vezes (fora do ar, fora do formato ou com erro em dias diferentes) ficam de fora,
    * para não ocupar a fila.
    */
-  function vagasSemDescricao(plataforma: Plataforma, limite: number): VagaSemDescricao[] {
+  function vagasSemDescricao(plataforma: PlataformaDeBusca, limite: number): VagaSemDescricao[] {
     const linhas = banco
       .prepare(`
         SELECT v.id, v.titulo, v.empresa, v.local, v.modalidade, v.nivel, v.publicada_em, v.prazo, v.salario,
                v.resumo, v.detalhe_tentativas, o.plataforma, o.id_externo, o.url
         FROM vagas v JOIN vaga_origens o ON o.vaga_id = v.id
-        WHERE o.plataforma = ? AND v.descricao IS NULL AND v.status != 'ignorada' AND v.detalhe_tentativas < ?
+        WHERE o.plataforma = ? AND ${SEM_DESCRICAO} AND v.status != 'ignorada' AND v.detalhe_tentativas < ?
           AND v.detalhe_erros < ?
         ORDER BY v.score DESC NULLS LAST, v.vista_primeiro_em DESC, v.id DESC LIMIT ?`)
       .all(plataforma, MAXIMO_DE_TENTATIVAS_DE_DETALHE, MAXIMO_DE_ERROS_DE_DETALHE, limite) as unknown as LinhaParaDetalhar[];
@@ -327,18 +538,19 @@ export function criarRepositorio(banco: Banco) {
 
   /** Dá uma nova chance às vagas que ficaram sem descrição (chamado quando o app é atualizado). */
   function zerarTentativasDeDetalhe(): void {
-    banco.exec(`UPDATE vagas SET detalhe_tentativas = 0, detalhe_erros = 0, detalhe_erro_em = NULL
-                WHERE descricao IS NULL AND (detalhe_tentativas > 0 OR detalhe_erros > 0)`);
+    banco.exec(`UPDATE vagas AS v SET detalhe_tentativas = 0, detalhe_erros = 0, detalhe_erro_em = NULL
+                WHERE ${SEM_DESCRICAO} AND (detalhe_tentativas > 0 OR detalhe_erros > 0)`);
   }
 
   function gravarDetalhe(id: number, vaga: Vaga): void {
+    receberDescricao.run(vaga.descricao, id);
     banco
       .prepare(`
-        UPDATE vagas SET descricao = ?, local = COALESCE(?, local), modalidade = COALESCE(?, modalidade),
+        UPDATE vagas SET local = COALESCE(?, local), modalidade = COALESCE(?, modalidade),
                          publicada_em = COALESCE(?, publicada_em), prazo = COALESCE(?, prazo),
                          salario = COALESCE(?, salario)
         WHERE id = ?`)
-      .run(vaga.descricao, vaga.local, vaga.modalidade, vaga.publicadaEm, vaga.prazo, vaga.salario, id);
+      .run(vaga.local, vaga.modalidade, vaga.publicadaEm, vaga.prazo, vaga.salario, id);
   }
 
   function vagasParaAnalise(ids?: number[]): VagaParaAnalise[] {
@@ -363,8 +575,8 @@ export function criarRepositorio(banco: Banco) {
   }
 
   /** Título, competências e nota das vagas ativas dentro do perfil, para a análise de gaps. */
-  function vagasParaGaps(perfil: PerfilBusca): Array<{ titulo: string; competencias: string[]; score: number | null }> {
-    const { sql, valores } = condicoesDoPerfil(perfil);
+  function vagasParaGaps(visao: Visao): Array<{ titulo: string; competencias: string[]; score: number | null }> {
+    const { sql, valores } = condicoesDeVista(visao);
     sql.push("v.status != 'ignorada'", 'v.competencias IS NOT NULL');
     const linhas = banco
       .prepare(`SELECT v.titulo, v.competencias, v.score FROM vagas v WHERE ${sql.join(' AND ')}`)
@@ -376,18 +588,17 @@ export function criarRepositorio(banco: Banco) {
     }));
   }
 
-  /** Quantas das vagas informadas estão dentro do perfil de busca (as que a lista mostra). */
-  function contarDentroDoPerfil(ids: number[], perfil: PerfilBusca): number {
+  /** Quantas das vagas informadas a lista mostra (dentro do perfil de busca e do prazo). */
+  function contarVisiveis(ids: number[], visao: Visao): number {
     if (ids.length === 0) return 0;
-    const { sql, valores } = condicoesDoPerfil(perfil);
+    const { sql, valores } = condicoesDeVista(visao);
     sql.push(`v.id IN (${ids.map(() => '?').join(', ')})`);
     const linha = banco.prepare(`SELECT COUNT(*) AS n FROM vagas v WHERE ${sql.join(' AND ')}`).get(...valores, ...ids) as { n: number };
     return linha.n;
   }
 
-  function contar(perfil: PerfilBusca, limiteDeMatch: number) {
-    const { sql, valores } = condicoesDoPerfil(perfil);
-    const dentroDoPerfil = sql.length > 0 ? `AND ${sql.join(' AND ')}` : '';
+  function contar(visao: Visao, limiteDeMatch: number) {
+    const { sql, valores } = condicoesDeVista(visao);
     const linha = banco
       .prepare(`
         SELECT
@@ -396,7 +607,7 @@ export function criarRepositorio(banco: Banco) {
           COUNT(*) FILTER (WHERE v.status IN ('nova', 'visualizada', 'salva') AND v.score >= ?
                                  AND json_extract(v.analise, '$.parcial') = 0) AS match_alto,
           COUNT(*) FILTER (WHERE v.status = 'candidatado') AS candidaturas
-        FROM vagas v WHERE 1 = 1 ${dentroDoPerfil}`)
+        FROM vagas v WHERE ${sql.join(' AND ')}`)
       .get(limiteDeMatch, ...valores) as { total: number; novas: number; match_alto: number; candidaturas: number };
     return { total: linha.total, novas: linha.novas, matchAlto: linha.match_alto, candidaturas: linha.candidaturas };
   }
@@ -406,12 +617,14 @@ export function criarRepositorio(banco: Banco) {
   /**
    * Vagas que merecem alerta e ainda não têm um: novas, dentro do perfil, com a
    * descrição completa já analisada, match igual ou acima do limite e todas as
-   * palavras obrigatórias do perfil presentes.
+   * palavras obrigatórias do perfil presentes. A que só existe porque a pessoa a colou não
+   * gera alerta: ela já conhece a vaga.
    */
-  function vagasParaAlertar(perfil: PerfilBusca, limiteDeMatch: number): Array<{ id: number; score: number }> {
-    const { sql, valores } = condicoesDoPerfil(perfil);
+  function vagasParaAlertar(visao: Visao, limiteDeMatch: number): Array<{ id: number; score: number }> {
+    const { sql, valores } = condicoesDeVista(visao);
     sql.push("v.status = 'nova'", 'v.score >= ?', "json_extract(v.analise, '$.parcial') = 0",
       "json_array_length(v.analise, '$.obrigatoriasFaltantes') = 0",
+      "EXISTS (SELECT 1 FROM vaga_origens o WHERE o.vaga_id = v.id AND o.plataforma <> 'manual')",
       'NOT EXISTS (SELECT 1 FROM alertas a WHERE a.vaga_id = v.id)');
     return banco
       .prepare(`SELECT v.id, v.score FROM vagas v WHERE ${sql.join(' AND ')} ORDER BY v.score DESC, v.id`)
@@ -426,14 +639,13 @@ export function criarRepositorio(banco: Banco) {
     return Number(changes) > 0;
   }
 
-  /** Alertas das vagas que continuam dentro do perfil de busca, do mais recente para o mais antigo. */
-  function listarAlertas(perfil: PerfilBusca, limite = LIMITE_DE_ALERTAS_LISTADOS): Alerta[] {
-    const { sql, valores } = condicoesDoPerfil(perfil);
-    const dentroDoPerfil = sql.length > 0 ? `WHERE ${sql.join(' AND ')}` : '';
+  /** Alertas das vagas que a lista ainda mostra, do mais recente para o mais antigo. */
+  function listarAlertas(visao: Visao, limite = LIMITE_DE_ALERTAS_LISTADOS): Alerta[] {
+    const { sql, valores } = condicoesDeVista(visao);
     const linhas = banco
       .prepare(`
         SELECT a.id AS alerta_id, a.score AS alerta_score, a.criado_em, a.lido, ${COLUNAS_DA_LISTAGEM}
-        FROM alertas a JOIN vagas v ON v.id = a.vaga_id ${dentroDoPerfil}
+        FROM alertas a JOIN vagas v ON v.id = a.vaga_id WHERE ${sql.join(' AND ')}
         ORDER BY a.criado_em DESC, a.score DESC, a.id DESC LIMIT ?`)
       .all(...valores, limite) as unknown as Array<LinhaDeVaga & { alerta_id: number; alerta_score: number; criado_em: string; lido: number }>;
     return linhas.map((linha) => ({
@@ -458,16 +670,15 @@ export function criarRepositorio(banco: Banco) {
   }
 
   /**
-   * Alertas não lidos entre os que `listarAlertas` devolve por padrão: mesmo perfil, mesma
+   * Alertas não lidos entre os que `listarAlertas` devolve por padrão: mesmas condições, mesma
    * ordem e mesmo limite. Um não lido que a Central não mostra não teria como ser lido.
    */
-  function contarAlertasNaoLidos(perfil: PerfilBusca): number {
-    const { sql, valores } = condicoesDoPerfil(perfil);
-    const dentroDoPerfil = sql.length > 0 ? `WHERE ${sql.join(' AND ')}` : '';
+  function contarAlertasNaoLidos(visao: Visao): number {
+    const { sql, valores } = condicoesDeVista(visao);
     const linha = banco
       .prepare(`
         SELECT COUNT(*) AS n FROM (
-          SELECT a.lido FROM alertas a JOIN vagas v ON v.id = a.vaga_id ${dentroDoPerfil}
+          SELECT a.lido FROM alertas a JOIN vagas v ON v.id = a.vaga_id WHERE ${sql.join(' AND ')}
           ORDER BY a.criado_em DESC, a.score DESC, a.id DESC LIMIT ?
         ) WHERE lido = 0`)
       .get(...valores, LIMITE_DE_ALERTAS_LISTADOS) as { n: number };
@@ -517,7 +728,7 @@ export function criarRepositorio(banco: Banco) {
       : null;
   }
 
-  function definirConector(plataforma: Plataforma, situacao: EstadoConector['situacao'], mensagem: string | null, suspensoAte: string | null): void {
+  function definirConector(plataforma: PlataformaDeBusca, situacao: EstadoConector['situacao'], mensagem: string | null, suspensoAte: string | null): void {
     banco
       .prepare(`
         INSERT INTO conectores (plataforma, situacao, mensagem, suspenso_ate) VALUES (?, ?, ?, ?)
@@ -528,7 +739,7 @@ export function criarRepositorio(banco: Banco) {
 
   function conectores(): Array<EstadoConector & { suspensoAte: string | null }> {
     const linhas = banco.prepare('SELECT plataforma, situacao, mensagem, suspenso_ate FROM conectores').all() as unknown as Array<{
-      plataforma: Plataforma;
+      plataforma: PlataformaDeBusca;
       situacao: EstadoConector['situacao'];
       mensagem: string | null;
       suspenso_ate: string | null;
@@ -602,7 +813,7 @@ export function criarRepositorio(banco: Banco) {
   return {
     registrarVaga, desfazerReaberturas, listarVagas, obterVaga, vagaParaDetalhar, vagasSemDescricao,
     registrarTentativaDeDetalhe, registrarErroDeDetalhe, zerarTentativasDeDetalhe, gravarDetalhe, vagasParaAnalise,
-    gravarAnalise, definirStatus, vagasParaGaps, contar, contarDentroDoPerfil,
+    gravarAnalise, definirStatus, vagasParaGaps, contar, contarVisiveis,
     vagasParaAlertar, criarAlerta, listarAlertas, marcarAlertaComoLido, marcarAlertasDaVagaComoLidos, marcarTodosOsAlertasComoLidos,
     contarAlertasNaoLidos,
     iniciarExecucao, concluirExecucao, ultimaExecucao, execucoesSeguidasCom, definirConector, conectores,

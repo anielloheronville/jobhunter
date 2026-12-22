@@ -2,9 +2,23 @@
 // operações que a interface chama. Não depende do Electron, então pode ser testado
 // sozinho; o processo principal só o liga à janela, à bandeja e às notificações.
 
-import type { Adaptador } from './adapters/tipos.ts';
+import { createHash } from 'node:crypto';
+import type { Adaptador, Vaga } from './adapters/tipos.ts';
+import { enderecoDaBusca } from './coleta/atalhos.ts';
 import { ErroColeta } from './coleta/http.ts';
-import type { Repositorio } from './database/repositorio.ts';
+import { linkPermitido } from './coleta/links.ts';
+import {
+  inferirModalidade,
+  limparTexto,
+  limparTextoLongo,
+  nomeDaEmpresa,
+  separarFrasesColadas,
+  separarItensColados,
+  separarTitulosColados,
+  textoDeDescricao,
+} from './coleta/texto.ts';
+import { mesmoAnuncio } from './database/deduplicacao.ts';
+import type { Repositorio, Visao } from './database/repositorio.ts';
 import type {
   Alerta,
   AnaliseDeGaps,
@@ -19,9 +33,13 @@ import type {
   Modalidade,
   PerfilBusca,
   Plataforma,
+  PlataformaDeBusca,
   ResultadoDaExecucao,
+  ResultadoDaVagaColada,
   ResumoGeral,
+  SiteDeBusca,
   StatusVaga,
+  VagaColada,
   VagaListada,
   VagaRegistro,
 } from './dominio.ts';
@@ -32,19 +50,35 @@ import { normalizar, semelhancaDeCargo } from './match/normalizacao.ts';
 import { calcularMatch, MINIMO_DE_COMPETENCIAS } from './match/score.ts';
 import { textoParaCompetencias } from './match/secoes.ts';
 import { emHorarioDeSilencio, interpretarHora, proximaBusca } from './servicos/agendador.ts';
+import { lerLinkColado, LIMITES_DA_VAGA_COLADA, linkDaVagaColada, normalizarLocal, problemaDaVagaColada } from './vagaColada.ts';
 
 // --- Limites da coleta -------------------------------------------------------
 
-/** Páginas de resultado lidas por cargo em cada plataforma. */
-const PAGINAS_POR_BUSCA: Record<Plataforma, number> = { gupy: 2, vagas: 1 };
+/**
+ * Páginas de resultado lidas por cargo em cada plataforma. A Sólides manda 50 vagas por página. O
+ * Empregos.com.br não deve passar de 10 requisições por busca: 2 páginas para até 5 cargos.
+ */
+const PAGINAS_POR_BUSCA: Record<PlataformaDeBusca, number> = { gupy: 2, vagas: 1, solides: 1, empregos: 2, himalayas: 1 };
 /**
  * Descrições completas baixadas em cada busca, por plataforma; o restante fica para a próxima.
+ * Zero nas plataformas que já mandam o texto da vaga na listagem e não têm página a pedir.
  * No Vagas.com cada descrição é uma requisição, e em 22/12/2026 o site respondeu 403 depois de
  * cerca de 49 requisições em 72 minutos (dois primeiros usos completos mais sondagens). Com 15
  * por busca o ritmo normal fica bem abaixo disso, e as vagas de maior match preliminar
  * continuam sendo lidas primeiro.
  */
-const DETALHES_POR_BUSCA: Record<Plataforma, number> = { gupy: 25, vagas: 15 };
+const DETALHES_POR_BUSCA: Record<PlataformaDeBusca, number> = { gupy: 25, vagas: 15, solides: 15, empregos: 0, himalayas: 0 };
+/**
+ * Tempo mínimo entre duas consultas do mesmo cargo na mesma plataforma, onde ele é maior que o
+ * intervalo das buscas. A Himalayas guarda as respostas em cache por horas: perguntar de novo
+ * antes disso só gastaria o limite dela. Um cargo novo é consultado na hora.
+ */
+const ESPERA_ENTRE_CONSULTAS_DO_CARGO_MS: Partial<Record<PlataformaDeBusca, number>> = { himalayas: 6 * 60 * 60 * 1000 };
+/**
+ * As plataformas que existiam quando os perfis ainda não registravam quais fontes a pessoa
+ * conhece. Um perfil daquela época só autorizou o envio dos cargos para estas duas.
+ */
+const FONTES_DOS_PRIMEIROS_PERFIS: PlataformaDeBusca[] = ['gupy', 'vagas'];
 const MAXIMO_DE_CARGOS = 5;
 const SUSPENSAO_MS = 24 * 60 * 60 * 1000;
 /** Abrir a mesma vaga várias vezes não repete o pedido da descrição antes desse tempo. */
@@ -76,9 +110,12 @@ const LIMITE_DE_ALERTAS_RECENTES = 1000;
 /** Com menos vagas do que isto com o título do cargo, a análise de gaps aceita títulos parecidos. */
 const MINIMO_DE_VAGAS_PARA_GAPS = 5;
 
-const NOMES: Record<Plataforma, { sujeito: string; objeto: string }> = {
+const NOMES: Record<PlataformaDeBusca, { sujeito: string; objeto: string }> = {
   gupy: { sujeito: 'A Gupy', objeto: 'a Gupy' },
   vagas: { sujeito: 'O Vagas.com', objeto: 'o Vagas.com' },
+  solides: { sujeito: 'A Sólides Vagas', objeto: 'a Sólides Vagas' },
+  empregos: { sujeito: 'O Empregos.com.br', objeto: 'o Empregos.com.br' },
+  himalayas: { sujeito: 'A Himalayas', objeto: 'a Himalayas' },
 };
 
 const STATUS_VALIDOS: StatusVaga[] = ['nova', 'visualizada', 'salva', 'candidatado', 'ignorada'];
@@ -109,12 +146,25 @@ interface CurriculoGuardado {
   removidas?: string[];
 }
 
+/** O perfil como fica guardado: com as fontes que a pessoa já conhece, ligadas ou não. */
+interface PerfilGuardado extends PerfilBusca {
+  fontesConhecidas: PlataformaDeBusca[];
+}
+
+/** Momento (ISO) da última consulta de cada cargo, por plataforma. */
+type ConsultasPorCargo = Partial<Record<PlataformaDeBusca, Record<string, string>>>;
+
 export interface DependenciasDoMotor {
   repositorio: Repositorio;
   dicionario: Dicionario;
   adaptadores: Adaptador[];
   /** Abre o endereço no navegador padrão; devolve `false` se o endereço for recusado. */
   abrirExterno: (url: string) => boolean | Promise<boolean>;
+  /**
+   * Abre um endereço de site desconhecido. Só recebe o link gravado em uma vaga colada, depois de
+   * a pessoa ver o endereço inteiro e confirmar.
+   */
+  abrirLinkConfirmado?: (url: string) => boolean | Promise<boolean>;
   aoMudar?: (assunto: AssuntoDeMudanca) => void;
   /** Chamado ao fim de uma busca com os alertas novos, quando as notificações estão permitidas. */
   aoAlertar?: (alertas: Alerta[]) => void;
@@ -147,7 +197,37 @@ function listaDeTextos(valor: unknown, maximoDeItens: number, tamanhoMaximo: num
   return resultado;
 }
 
-function explicarFalha(plataforma: Plataforma, erro: unknown): { situacao: EstadoConector['situacao']; mensagem: string } {
+/** AAAA-MM-DD no horário local, o mesmo formato dos prazos das vagas. */
+function diaDe(data: Date): string {
+  return [data.getFullYear(), String(data.getMonth() + 1).padStart(2, '0'), String(data.getDate()).padStart(2, '0')].join('-');
+}
+
+/** Monta a vaga colada pela pessoa no formato das outras, com a mesma limpeza de texto. */
+function montarVagaColada(dados: { texto: string; titulo: string; empresa: string; local: string; url: string }): Vaga {
+  const texto = textoDeDescricao(dados.texto) ?? '';
+  const descricao = limparTextoLongo(separarItensColados(separarTitulosColados(separarFrasesColadas(texto))));
+  const titulo = limparTexto(textoDeDescricao(dados.titulo)) ?? '';
+  const local = normalizarLocal(dados.local);
+  return {
+    plataforma: 'manual',
+    // O mesmo texto é a mesma vaga, ainda que copiado com outros espaços ou quebras de linha.
+    idExterno: createHash('sha256').update(normalizar(descricao ?? '')).digest('hex'),
+    url: lerLinkColado(dados.url) ?? '',
+    titulo,
+    empresa: nomeDaEmpresa(dados.empresa.slice(0, LIMITES_DA_VAGA_COLADA.empresa)),
+    local,
+    // O título e o lugar são a indicação mais direta ("Analista (Remoto)"); o texto vem depois.
+    modalidade: inferirModalidade(titulo) ?? inferirModalidade(local) ?? inferirModalidade(descricao),
+    nivel: null,
+    publicadaEm: null,
+    prazo: null,
+    salario: null,
+    resumo: null,
+    descricao,
+  };
+}
+
+function explicarFalha(plataforma: PlataformaDeBusca, erro: unknown): { situacao: EstadoConector['situacao']; mensagem: string } {
   const nome = NOMES[plataforma];
   const tipo = erro instanceof ErroColeta ? erro.tipo : 'desconhecido';
   switch (tipo) {
@@ -210,16 +290,44 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
     return { ...CONFIGURACOES_PADRAO, ...(repo.lerDocumento<Partial<Configuracoes>>('configuracoes') ?? {}) };
   }
 
+  const perfilGuardado = () => repo.lerDocumento<Partial<PerfilGuardado>>('perfil');
+
   function obterPerfil(): PerfilBusca {
-    const guardado = repo.lerDocumento<Partial<PerfilBusca>>('perfil') ?? {};
+    const guardado = perfilGuardado() ?? {};
     return {
       cargos: guardado.cargos ?? [],
       obrigatorias: guardado.obrigatorias ?? [],
       excluir: guardado.excluir ?? [],
       modalidades: guardado.modalidades ?? [],
+      // Quem ainda não tem perfil começa com todas ligadas.
       plataformas: guardado.plataformas ?? [...plataformasConhecidas],
     };
   }
+
+  /**
+   * Plataformas que o app ganhou depois de o perfil ser salvo e sobre as quais a pessoa ainda não
+   * decidiu. Elas ficam desligadas: ligar é passar a mandar os cargos dela para mais um site, e
+   * isso não acontece sem ela saber. Sem perfil salvo não há novidade a anunciar.
+   */
+  function fontesNovas(): PlataformaDeBusca[] {
+    const guardado = perfilGuardado();
+    if (!guardado) return [];
+    const conhecidas = guardado.fontesConhecidas ?? FONTES_DOS_PRIMEIROS_PERFIS;
+    const ligadas = obterPerfil().plataformas;
+    return plataformasConhecidas.filter((plataforma) => !conhecidas.includes(plataforma) && !ligadas.includes(plataforma));
+  }
+
+  /** Grava o perfil. Só as fontes `aindaNovas` continuam esperando a decisão da pessoa. */
+  function gravarPerfil(perfil: PerfilBusca, aindaNovas: PlataformaDeBusca[]): void {
+    const guardado: PerfilGuardado = {
+      ...perfil,
+      fontesConhecidas: plataformasConhecidas.filter((plataforma) => !aindaNovas.includes(plataforma)),
+    };
+    repo.gravarDocumento('perfil', guardado);
+  }
+
+  /** O que as listas e contagens mostram agora: o perfil de busca e o dia de hoje. */
+  const visaoAtual = (perfil: PerfilBusca = obterPerfil()): Visao => ({ perfil, hoje: diaDe(agora()) });
 
   const curriculoGuardado = () => repo.lerDocumento<CurriculoGuardado>('curriculo');
 
@@ -290,11 +398,11 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
     const { limiteAlerta } = obterConfiguracoes();
     const momento = agora().toISOString();
     const criados = new Set<number>();
-    for (const candidata of repo.vagasParaAlertar(obterPerfil(), limiteAlerta)) {
+    for (const candidata of repo.vagasParaAlertar(visaoAtual(), limiteAlerta)) {
       if (repo.criarAlerta(candidata.id, candidata.score, momento)) criados.add(candidata.id);
     }
     if (criados.size === 0) return [];
-    const novos = repo.listarAlertas(obterPerfil(), LIMITE_DE_ALERTAS_RECENTES).filter((alerta) => criados.has(alerta.vaga.id));
+    const novos = repo.listarAlertas(visaoAtual(), LIMITE_DE_ALERTAS_RECENTES).filter((alerta) => criados.has(alerta.vaga.id));
     alertasDaBusca?.push(...novos);
     return ordenarAlertas(novos);
   }
@@ -312,7 +420,7 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
     return adaptadores.filter((a) => perfil.plataformas.includes(a.plataforma) && !suspensos.has(a.plataforma));
   }
 
-  function registrarFalha(plataforma: Plataforma, erro: unknown): void {
+  function registrarFalha(plataforma: PlataformaDeBusca, erro: unknown): void {
     const { situacao, mensagem } = explicarFalha(plataforma, erro);
     const suspensoAte = situacao === 'suspenso' ? new Date(agora().getTime() + SUSPENSAO_MS).toISOString() : null;
     repo.definirConector(plataforma, situacao, mensagem, suspensoAte);
@@ -323,16 +431,43 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
     avisar('busca');
   }
 
+  /** O cargo como ele é identificado no registro das consultas. */
+  const chaveDoCargo = (cargo: string) => normalizar(cargo) || cargo;
+
+  /** O cargo já foi consultado nesta plataforma há menos tempo do que ela pede entre consultas. */
+  function consultadoHaPouco(plataforma: PlataformaDeBusca, cargo: string): boolean {
+    const espera = ESPERA_ENTRE_CONSULTAS_DO_CARGO_MS[plataforma];
+    if (espera === undefined) return false;
+    const ultima = repo.lerDocumento<ConsultasPorCargo>('consultasPorCargo')?.[plataforma]?.[chaveDoCargo(cargo)];
+    if (ultima === undefined) return false;
+    const passou = agora().getTime() - new Date(ultima).getTime();
+    // Uma data adiante do relógio (a hora do computador foi corrigida) não serve de referência.
+    return passou >= 0 && passou < espera;
+  }
+
+  function anotarConsulta(plataforma: PlataformaDeBusca, cargo: string): void {
+    const espera = ESPERA_ENTRE_CONSULTAS_DO_CARGO_MS[plataforma];
+    if (espera === undefined) return;
+    const consultas = repo.lerDocumento<ConsultasPorCargo>('consultasPorCargo') ?? {};
+    // As anotações vencidas saem: sem isto, os cargos que a pessoa deixou de procurar se acumulariam.
+    const limite = agora().getTime() - espera;
+    const vigentes = Object.entries(consultas[plataforma] ?? {}).filter(([, momento]) => new Date(momento).getTime() > limite);
+    repo.gravarDocumento('consultasPorCargo', {
+      ...consultas,
+      [plataforma]: { ...Object.fromEntries(vigentes), [chaveDoCargo(cargo)]: agora().toISOString() },
+    });
+  }
+
   /** Identifica, em `detalhesEmCurso`, a página de uma vaga em uma plataforma. */
   const chaveDoDetalhe = (id: number, plataforma: Plataforma) => `${plataforma}:${id}`;
 
   /** Quantas páginas de vaga da plataforma vieram fora do formato, uma depois da outra, até agora. */
-  function paginasForaDoFormato(plataforma: Plataforma): number {
-    return repo.lerDocumento<Partial<Record<Plataforma, number>>>('foraDoFormato')?.[plataforma] ?? 0;
+  function paginasForaDoFormato(plataforma: PlataformaDeBusca): number {
+    return repo.lerDocumento<Partial<Record<PlataformaDeBusca, number>>>('foraDoFormato')?.[plataforma] ?? 0;
   }
 
-  function guardarPaginasForaDoFormato(plataforma: Plataforma, quantas: number): void {
-    const guardadas = repo.lerDocumento<Partial<Record<Plataforma, number>>>('foraDoFormato') ?? {};
+  function guardarPaginasForaDoFormato(plataforma: PlataformaDeBusca, quantas: number): void {
+    const guardadas = repo.lerDocumento<Partial<Record<PlataformaDeBusca, number>>>('foraDoFormato') ?? {};
     if ((guardadas[plataforma] ?? 0) !== quantas) repo.gravarDocumento('foraDoFormato', { ...guardadas, [plataforma]: quantas });
   }
 
@@ -342,7 +477,7 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
    * de descrições termina sem nenhuma página lida, nada indica que elas voltaram a ser lidas, e
    * o conector continua em falha, em vez de voltar a "ok" sem que nada tenha mudado.
    */
-  function manterFalhaDeFormato(plataforma: Plataforma): void {
+  function manterFalhaDeFormato(plataforma: PlataformaDeBusca): void {
     if (paginasForaDoFormato(plataforma) >= PAGINAS_FORA_DO_FORMATO_SEGUIDAS) {
       registrarFalha(plataforma, new ErroColeta('formato', 'As últimas páginas de vaga vieram fora do formato', ''));
     }
@@ -462,6 +597,9 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
       let algumaRespondeu = false;
       let faltouConexao = false;
       let semResposta = false;
+      /** Algum cargo ficou de fora porque a plataforma já tinha respondido a ele há pouco. */
+      let algumaEmDia = false;
+      const emFalha = new Set(repo.conectores().filter((c) => c.situacao === 'falha').map((c) => c.plataforma));
 
       // Plataformas diferentes são consultadas ao mesmo tempo; dentro de cada uma,
       // as requisições seguem em fila, com o intervalo definido no cliente HTTP.
@@ -470,11 +608,18 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
           let falhou = false;
           let respondeu = false;
           for (const cargo of cargos) {
+            // Não é falha: o que a plataforma tinha para este cargo já está guardado. A não ser que
+            // a última consulta tenha falhado: aí falta esperar, mas não há nada em dia.
+            if (consultadoHaPouco(adaptador.plataforma, cargo)) {
+              if (!emFalha.has(adaptador.plataforma)) algumaEmDia = true;
+              continue;
+            }
             for (let pagina = 1; pagina <= PAGINAS_POR_BUSCA[adaptador.plataforma] && !falhou; pagina++) {
               definirEtapa(`Procurando vagas de “${cargo}”…`);
               try {
                 const encontradas = await adaptador.buscar({ termo: cargo, pagina });
                 respondeu = true;
+                anotarConsulta(adaptador.plataforma, cargo);
                 const momento = agora().toISOString();
                 const daPagina: number[] = [];
                 for (const vaga of encontradas.vagas) {
@@ -495,13 +640,19 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
               } catch (erro) {
                 registrarFalha(adaptador.plataforma, erro);
                 falhou = true;
+                // Sem rede, ou com o servidor em falha, a consulta não foi atendida, e a agenda a
+                // repete em alguns minutos. Qualquer outra falha é uma resposta do site, e vale o
+                // mesmo tempo de espera.
                 if (erro instanceof ErroColeta && erro.tipo === 'rede') faltouConexao = true;
-                if (erroDoServidor(erro)) semResposta = true;
+                else if (erroDoServidor(erro)) semResposta = true;
+                else anotarConsulta(adaptador.plataforma, cargo);
               }
             }
             if (falhou) break;
           }
-          if (!falhou) {
+          // Sem nenhuma consulta feita (todos os cargos em dia), a situação da plataforma continua
+          // a da última vez em que ela respondeu.
+          if (respondeu && !falhou) {
             repo.definirConector(adaptador.plataforma, 'ok', null, null);
             semFalha.push(adaptador);
           }
@@ -511,7 +662,11 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
       // Sem nenhuma resposta, o registro diz por quê e a tela avisa. Se foi falta de internet
       // ou erro passageiro do servidor, a busca não conta como feita e a agenda tenta de novo
       // em alguns minutos; nos outros casos (recusa, formato, tudo em pausa) vale o horário normal.
-      resultado = algumaRespondeu ? 'ok' : faltouConexao ? 'sem-conexao' : semResposta ? 'sem-resposta' : 'sem-plataforma';
+      // Uma plataforma em dia, que não precisava ser consultada, conta como busca feita.
+      if (algumaRespondeu) resultado = 'ok';
+      else if (faltouConexao) resultado = 'sem-conexao';
+      else if (semResposta) resultado = 'sem-resposta';
+      else resultado = algumaEmDia ? 'ok' : 'sem-plataforma';
 
       // Anúncio novo que chegou antes de o antigo reaparecer nesta mesma busca: é a mesma vaga,
       // e não uma reabertura. O resultado deixa de depender de qual plataforma responde primeiro.
@@ -538,7 +693,7 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
       alertasDaBusca = null;
       // Só contam como novas as vagas que a lista mostra: as de fora do perfil ficam guardadas,
       // mas a pessoa não as vê.
-      const vagasNovas = repo.contarDentroDoPerfil(idsNovos, obterPerfil());
+      const vagasNovas = repo.contarVisiveis(idsNovos, visaoAtual());
       repo.concluirExecucao(execucao, agora().toISOString(), vagasNovas, alertasNovos.length, resultado);
       emAndamento = false;
       etapa = null;
@@ -638,10 +793,12 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
     const momento = agora().getTime();
     if (momento - (detalhesTentados.get(id) ?? -Infinity) < ESPERA_ENTRE_TENTATIVAS_DE_DETALHE_MS) return;
     const ativos = adaptadoresAtivos(obterPerfil());
-    // Fica de fora a página que já está sendo pedida, pela busca ou por uma abertura anterior da vaga.
+    // Fica de fora a página que já está sendo pedida, pela busca ou por uma abertura anterior da
+    // vaga, e a plataforma que manda o texto na listagem: ela não tem página a pedir.
+    const comPagina = ativos.filter((a) => DETALHES_POR_BUSCA[a.plataforma] > 0).map((a): Plataforma => a.plataforma);
     const pendentes = repo
       .vagaParaDetalhar(id)
-      .filter((p) => ativos.some((a) => a.plataforma === p.vaga.plataforma) && !detalhesEmCurso.has(chaveDoDetalhe(id, p.vaga.plataforma)));
+      .filter((p) => comPagina.includes(p.vaga.plataforma) && !detalhesEmCurso.has(chaveDoDetalhe(id, p.vaga.plataforma)));
     if (pendentes.length === 0) return;
     const chaves = pendentes.map((p) => chaveDoDetalhe(id, p.vaga.plataforma));
     chaves.forEach((chave) => detalhesEmCurso.add(chave));
@@ -684,24 +841,36 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
     })();
   }
 
+  /** Depois de abrir a página da vaga no navegador: ela passa a vista, e o alerta dela, a lido. */
+  function registrarAbertura(vaga: VagaRegistro, abriu: boolean): boolean {
+    if (abriu) {
+      if (vaga.status === 'nova') repo.definirStatus(vaga.id, 'visualizada');
+      repo.marcarAlertasDaVagaComoLidos(vaga.id);
+      avisar('vagas', 'alertas');
+    }
+    return abriu;
+  }
+
   const api = {
     async resumoGeral(): Promise<ResumoGeral> {
       const perfil = obterPerfil();
+      const visao = visaoAtual(perfil);
       const temCurriculo = curriculoGuardado() !== null;
-      const contagem = repo.contar(perfil, obterConfiguracoes().limiteAlerta);
+      const contagem = repo.contar(visao, obterConfiguracoes().limiteAlerta);
       const recomendadas = repo.listarVagas(
         { status: ['nova', 'visualizada', 'salva'], ordenarPor: temCurriculo ? 'match' : 'data', limite: 6 },
-        perfil,
+        visao,
       );
       return {
         totalVagas: contagem.total,
         vagasNovas: contagem.novas,
         matchAlto: contagem.matchAlto,
-        alertasNaoLidos: repo.contarAlertasNaoLidos(perfil),
+        alertasNaoLidos: repo.contarAlertasNaoLidos(visao),
         candidaturas: contagem.candidaturas,
         temCurriculo,
         temPerfil: perfil.cargos.length > 0,
         recomendadas,
+        fontesNovas: fontesNovas(),
       };
     },
 
@@ -712,12 +881,12 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
           texto: typeof recebido.texto === 'string' ? recebido.texto.slice(0, 100) : undefined,
           status: Array.isArray(recebido.status) ? recebido.status.filter((s) => STATUS_VALIDOS.includes(s)) : undefined,
           modalidades: Array.isArray(recebido.modalidades) ? recebido.modalidades.filter((m) => MODALIDADES_VALIDAS.includes(m)) : undefined,
-          plataformas: Array.isArray(recebido.plataformas) ? recebido.plataformas.filter((p) => plataformasConhecidas.includes(p)) : undefined,
+          plataformas: Array.isArray(recebido.plataformas) ? recebido.plataformas.filter((p) => p === 'manual' || plataformasConhecidas.includes(p)) : undefined,
           scoreMinimo: Number.isFinite(recebido.scoreMinimo) ? recebido.scoreMinimo : undefined,
           ordenarPor: recebido.ordenarPor === 'data' ? 'data' : 'match',
           limite: Number.isFinite(recebido.limite) ? recebido.limite : undefined,
         },
-        obterPerfil(),
+        visaoAtual(),
       );
     },
 
@@ -737,27 +906,63 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
 
     async abrirVaga(id: number, plataforma?: Plataforma): Promise<boolean> {
       const vaga = Number.isInteger(id) ? repo.obterVaga(id) : null;
+      if (!vaga) return false;
+      const comLink = vaga.origens.filter((o) => o.url !== null);
       // Com mais de um anúncio da mesma plataforma, vale o mais recente: é o que deve estar aberto.
-      const origem = vaga?.origens.filter((o) => o.plataforma === plataforma).at(-1) ?? vaga?.origens[0];
-      if (!vaga || !origem) return false;
-      const abriu = await dependencias.abrirExterno(origem.url);
-      if (abriu) {
-        if (vaga.status === 'nova') repo.definirStatus(id, 'visualizada');
-        repo.marcarAlertasDaVagaComoLidos(id);
-        avisar('vagas', 'alertas');
-      }
-      return abriu;
+      // Sem plataforma pedida, a página de uma plataforma vem antes do link que a pessoa colou.
+      const origem =
+        comLink.filter((o) => o.plataforma === plataforma).at(-1) ?? comLink.find((o) => o.plataforma !== 'manual') ?? comLink.at(-1);
+      if (!origem?.url) return false;
+      // O link colado de um site desconhecido só abre por `abrirLinkDaVagaColada`, com confirmação.
+      if (origem.plataforma === 'manual' && !linkPermitido(origem.url)) return false;
+      return registrarAbertura(vaga, await dependencias.abrirExterno(origem.url));
     },
 
-    async abrirBuscaNoLinkedin(cargo: string): Promise<boolean> {
-      const termo = typeof cargo === 'string' ? cargo.trim().slice(0, 100) : '';
-      if (termo === '') return false;
-      const parametros = new URLSearchParams({ keywords: termo, location: 'Brasil' });
-      return dependencias.abrirExterno(`https://www.linkedin.com/jobs/search/?${parametros}`);
+    /**
+     * Abre o link de uma vaga colada que aponta para um site desconhecido, depois de a pessoa ver o
+     * endereço inteiro e confirmar. Recebe só o número da vaga: o endereço é o que está gravado
+     * nela, nunca um que venha da interface.
+     */
+    async abrirLinkDaVagaColada(id: number): Promise<boolean> {
+      const vaga = Number.isInteger(id) ? repo.obterVaga(id) : null;
+      const link = vaga ? linkDaVagaColada(vaga) : null;
+      if (!vaga || link === null || lerLinkColado(link) !== link) return false;
+      return registrarAbertura(vaga, (await dependencias.abrirLinkConfirmado?.(link)) ?? false);
+    },
+
+    /**
+     * Guarda e analisa uma vaga cujo texto a pessoa colou. Ela entra como salva e não gera alerta.
+     * O texto já conhecido, ou a vaga que uma busca já trouxe (o mesmo link, o mesmo texto, ou a
+     * mesma empresa, título e cidade), leva à vaga que existe, sem mudar a situação dela. Colar de
+     * novo uma vaga que só veio da pessoa corrige os dados dela. O app não acessa o link.
+     */
+    async analisarVagaColada(dados: VagaColada): Promise<ResultadoDaVagaColada> {
+      const recebido: Partial<Record<keyof VagaColada, unknown>> = dados && typeof dados === 'object' ? dados : {};
+      const { texto, titulo, empresa = '', local = '', url = '' } = recebido;
+      if (typeof texto !== 'string' || typeof titulo !== 'string' || typeof empresa !== 'string' || typeof local !== 'string' || typeof url !== 'string') {
+        throw new Error('Pedido inválido');
+      }
+      const problema = problemaDaVagaColada({ texto, titulo, url });
+      if (problema) throw new Error(problema.mensagem);
+
+      const vaga = montarVagaColada({ texto, titulo, empresa, local, url });
+      // O texto podia ser quase só marcação de página, que a limpeza tira.
+      const semTexto = problemaDaVagaColada({ texto: vaga.descricao?.slice(0, LIMITES_DA_VAGA_COLADA.texto) ?? '', titulo: vaga.titulo, url });
+      if (semTexto) throw new Error(semTexto.mensagem);
+
+      const resultado = repo.registrarVaga(vaga, agora().toISOString(), 'salva');
+      analisar([resultado.id]);
+      avisar('vagas');
+      return { ...resultado, outroTexto: !mesmoAnuncio(vaga.descricao ?? '', repo.obterVaga(resultado.id)?.descricao ?? '') };
+    },
+
+    async abrirBuscaNoSite(site: SiteDeBusca, cargo: string): Promise<boolean> {
+      const endereco = enderecoDaBusca(site, cargo);
+      return endereco ? dependencias.abrirExterno(endereco) : false;
     },
 
     async listarAlertas(): Promise<Alerta[]> {
-      return repo.listarAlertas(obterPerfil());
+      return repo.listarAlertas(visaoAtual());
     },
 
     async marcarAlertaComoLido(id: number): Promise<void> {
@@ -886,17 +1091,33 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
         modalidades: MODALIDADES_VALIDAS.filter((m) => Array.isArray(perfil.modalidades) && perfil.modalidades.includes(m)),
         plataformas: plataformasConhecidas.filter((p) => Array.isArray(perfil.plataformas) && perfil.plataformas.includes(p)),
       };
-      repo.gravarDocumento('perfil', limpo);
+      // Salvar os cargos não é decidir sobre as fontes novas: a que continuar desligada continua no
+      // aviso do Início. A que foi ligada aqui já está decidida.
+      gravarPerfil(limpo, fontesNovas().filter((plataforma) => !limpo.plataformas.includes(plataforma)));
       avisar('perfil', 'busca');
       recalcularTudo();
       return limpo;
+    },
+
+    /** Resposta ao aviso de fontes novas: liga todas ou as deixa desligadas. Ele não volta a aparecer. */
+    async decidirFontesNovas(ligar: boolean): Promise<PerfilBusca> {
+      if (typeof ligar !== 'boolean') throw new Error('Pedido inválido');
+      const novas = fontesNovas();
+      const perfil = obterPerfil();
+      if (novas.length === 0) return perfil;
+      const decidido: PerfilBusca = ligar
+        ? { ...perfil, plataformas: plataformasConhecidas.filter((p) => perfil.plataformas.includes(p) || novas.includes(p)) }
+        : perfil;
+      gravarPerfil(decidido, []);
+      avisar('perfil', 'busca');
+      return decidido;
     },
 
     async analiseDeGaps(): Promise<AnaliseDeGaps> {
       const curriculo = curriculoGuardado();
       const mapa = curriculo ? new Map(curriculo.competencias.map((c) => [c.id, c.rotulo])) : null;
       const perfil = obterPerfil();
-      const todas = repo.vagasParaGaps(perfil);
+      const todas = repo.vagasParaGaps(visaoAtual(perfil));
 
       // As plataformas devolvem também vagas só vagamente ligadas ao cargo buscado, e o banco
       // guarda as de cargos que a pessoa já deixou de procurar. A análise fica com as vagas
@@ -929,9 +1150,11 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
       const perfil = obterPerfil();
       const guardados = new Map(repo.conectores().map((c) => [c.plataforma, c]));
       const momento = agora().toISOString();
+      const novas = fontesNovas();
       const conectores: EstadoConector[] = plataformasConhecidas.map((plataforma) => {
         if (!perfil.plataformas.includes(plataforma)) {
-          return { plataforma, situacao: 'desativado', mensagem: 'Desativada em Vagas em Vista.' };
+          const mensagem = novas.includes(plataforma) ? 'Fonte nova, ainda desligada.' : 'Desativada em Vagas em Vista.';
+          return { plataforma, situacao: 'desativado', mensagem };
         }
         const guardado = guardados.get(plataforma);
         // Uma suspensão vencida deixa de valer mesmo antes da próxima busca.

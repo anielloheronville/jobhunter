@@ -151,3 +151,81 @@ test('http: endereço inválido vira erro de formato, sem requisição', async (
   await assert.rejects(http.obterTexto('isto não é um endereço'), (erro) => erro instanceof ErroColeta && erro.tipo === 'formato');
   assert.equal(simulado.chamadas.length, 0);
 });
+
+// --- Envio de JSON (POST) ------------------------------------------------------
+
+function fetchQueGuarda(responder: (chamada: number) => Response) {
+  const pedidos: Array<{ url: string; metodo: string | undefined; corpo: unknown; cabecalhos: Headers }> = [];
+  const fetchImpl = (async (entrada: string | URL | Request, init?: RequestInit) => {
+    pedidos.push({ url: String(entrada), metodo: init?.method, corpo: init?.body, cabecalhos: new Headers(init?.headers) });
+    return responder(pedidos.length);
+  }) as typeof fetch;
+  return { pedidos, fetchImpl };
+}
+
+const SEM_ESPERA = { intervaloMinMs: 0, intervaloMaxMs: 0, esperaInicialMs: 1 };
+
+test('http: enviarJson manda o corpo por POST e devolve status, texto e cabeçalhos', async () => {
+  const { pedidos, fetchImpl } = fetchQueGuarda(() => new Response('{"ok":true}', { status: 200, headers: { 'Mcp-Session-Id': 'abc' } }));
+  const http = criarClienteHttp({ ...SEM_ESPERA, fetchImpl, userAgent: 'Teste/1.0' });
+
+  const resposta = await http.enviarJson('https://site-a.test/rpc', { cargo: 'Técnico' }, { cabecalhos: { Accept: 'text/event-stream' } });
+  assert.equal(resposta.status, 200);
+  assert.equal(resposta.texto, '{"ok":true}');
+  assert.equal(resposta.cabecalho('mcp-session-id'), 'abc', 'o nome do cabeçalho não diferencia maiúsculas');
+  assert.equal(resposta.cabecalho('x-inexistente'), null);
+
+  const [pedido] = pedidos;
+  assert.equal(pedido.metodo, 'POST');
+  assert.deepEqual(JSON.parse(String(pedido.corpo)), { cargo: 'Técnico' });
+  assert.equal(pedido.cabecalhos.get('Content-Type'), 'application/json');
+  assert.equal(pedido.cabecalhos.get('Accept'), 'text/event-stream', 'quem chama pode trocar o cabeçalho padrão');
+  assert.equal(pedido.cabecalhos.get('User-Agent'), 'Teste/1.0');
+});
+
+test('http: enviarJson entra na mesma fila das outras requisições ao site', async () => {
+  const simulado = fetchSimulado([{ status: 200, corpo: '{}' }]);
+  const http = criarClienteHttp({ fetchImpl: simulado.fetchImpl, intervaloMinMs: 60, intervaloMaxMs: 60 });
+  await Promise.all([
+    http.enviarJson('https://site-a.test/1', {}),
+    http.obterTexto('https://site-a.test/2'),
+    http.enviarJson('https://site-a.test/3', {}),
+  ]);
+  assert.equal(simulado.maximoSimultaneo(), 1);
+  assert.deepEqual(simulado.chamadas.map((c) => c.url), ['https://site-a.test/1', 'https://site-a.test/2', 'https://site-a.test/3']);
+  assert.ok(simulado.chamadas[1].inicio - simulado.chamadas[0].fim >= 55);
+});
+
+test('http: enviarJson só devolve uma resposta de erro que quem chama disse saber tratar', async () => {
+  const { pedidos, fetchImpl } = fetchQueGuarda(() => new Response('sessão perdida', { status: 400 }));
+  const http = criarClienteHttp({ ...SEM_ESPERA, fetchImpl });
+
+  const aceita = await http.enviarJson('https://site-a.test/rpc', {}, { statusAceitos: [400, 404] });
+  assert.equal(aceita.status, 400);
+  assert.equal(aceita.texto, 'sessão perdida');
+
+  await assert.rejects(
+    http.enviarJson('https://site-a.test/rpc', {}, { statusAceitos: [404] }),
+    (erro) => erro instanceof ErroColeta && erro.tipo === 'http' && erro.status === 400,
+  );
+  assert.equal(pedidos.length, 2, 'um 400 não é repetido');
+});
+
+test('http: em enviarJson, 403 e 429 são recusa do site mesmo entre os aceitos, sem nova tentativa', async () => {
+  for (const [status, tipo] of [[403, 'bloqueio'], [429, 'limite']] as const) {
+    const { pedidos, fetchImpl } = fetchQueGuarda(() => new Response('', { status }));
+    const http = criarClienteHttp({ ...SEM_ESPERA, fetchImpl });
+    await assert.rejects(
+      http.enviarJson('https://site-a.test/rpc', {}, { statusAceitos: [status] }),
+      (erro) => erro instanceof ErroColeta && erro.tipo === tipo && erro.status === status,
+    );
+    assert.equal(pedidos.length, 1);
+  }
+});
+
+test('http: enviarJson repete o pedido, com o mesmo corpo, depois de um erro passageiro do servidor', async () => {
+  const { pedidos, fetchImpl } = fetchQueGuarda((chamada) => new Response(chamada === 1 ? '' : 'ok', { status: chamada === 1 ? 502 : 200 }));
+  const http = criarClienteHttp({ ...SEM_ESPERA, fetchImpl });
+  assert.equal((await http.enviarJson('https://site-a.test/rpc', { id: 7 })).texto, 'ok');
+  assert.deepEqual(pedidos.map((pedido) => pedido.corpo), ['{"id":7}', '{"id":7}']);
+});

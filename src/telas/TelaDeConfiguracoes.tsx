@@ -2,9 +2,10 @@
 // senha do app e a seção "Sobre". Cada mudança é salva na hora; não existe botão de salvar. A
 // exceção é a senha, que tem botões próprios (ver SenhaDoApp.tsx).
 
-import { Check, HeartHandshake, LoaderCircle, LockKeyhole, MousePointerClick, Power } from 'lucide-react';
+import { Check, ExternalLink, HeartHandshake, LoaderCircle, LockKeyhole, MousePointerClick, Power } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Configuracoes } from '../../core/dominio.ts';
 import { Botao } from '../componentes/Botao.tsx';
 import { CLASSES_DO_CAMPO, Interruptor, LinhaDeAjuste } from '../componentes/Controles.tsx';
@@ -15,6 +16,7 @@ import { useAvisar } from '../nucleo/avisos.tsx';
 import { useDadosDoApp } from '../nucleo/dadosDoApp.tsx';
 import { registrarPendencia } from '../nucleo/pendencias.ts';
 import { useTelaPronta } from '../nucleo/prontidao.tsx';
+import { LISTA_DE_PLATAFORMAS, PLATAFORMAS } from '../textos.ts';
 import { SecaoDaSenha } from './SenhaDoApp.tsx';
 
 type Mudancas = Partial<Configuracoes>;
@@ -30,7 +32,7 @@ const SILENCIO_PADRAO = { inicio: '22:00', fim: '07:00' };
 /** Se a janela continua aberta este tempo depois do pedido para encerrar, o pedido não funcionou. */
 const ESPERA_PELO_ENCERRAMENTO_MS = 5000;
 
-function ItemDoSobre({ icone: Icone, titulo, children }: { icone: LucideIcon; titulo: string; children: string }) {
+function ItemDoSobre({ icone: Icone, titulo, children }: { icone: LucideIcon; titulo: string; children: ReactNode }) {
   return (
     <li className="flex items-start gap-3 px-5 py-4">
       <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-realce text-texto-apagado">
@@ -369,12 +371,18 @@ export function TelaDeConfiguracoes() {
           <Cartao>
             <ul className="divide-y divide-borda">
               <ItemDoSobre icone={HeartHandshake} titulo="Gratuito e independente">
-                O JobHunter não é afiliado à Gupy, ao Vagas.com, ao LinkedIn nem a nenhuma outra plataforma de vagas ou de
-                cursos. Ele apenas reúne, em um só lugar, vagas que essas plataformas publicam.
+                O JobHunter não é afiliado {LISTA_DE_PLATAFORMAS.map((plataforma) => PLATAFORMAS[plataforma].a).join(', ')}, ao
+                LinkedIn nem a nenhum outro site de vagas ou de cursos. Ele apenas reúne, em um só lugar, vagas que as
+                plataformas publicam, sempre com o nome da fonte e o link da página original.
               </ItemDoSobre>
               <ItemDoSobre icone={LockKeyhole} titulo="Seus dados ficam neste computador">
                 Currículo, vagas e histórico são guardados só aqui: o JobHunter não tem servidor próprio nem conta de
-                usuário. Para buscar vagas, ele consulta as plataformas usando apenas os cargos que você informou.
+                usuário. Para buscar vagas, ele envia apenas os cargos que você informou às plataformas ligadas em Vagas em
+                Vista. O texto das vagas que você cola em “Analisar uma vaga” também fica só aqui.
+              </ItemDoSobre>
+              <ItemDoSobre icone={ExternalLink} titulo="Outros sites, só no seu navegador">
+                Os atalhos de Vagas em Vista (LinkedIn, Indeed, Catho e outros) abrem a busca do site no navegador, com a sua
+                própria conta. O app não lê nada deles nem pede suas senhas.
               </ItemDoSobre>
               <ItemDoSobre icone={MousePointerClick} titulo="A candidatura é sempre sua">
                 O app encontra e organiza as vagas, mas não se candidata por você. Ao abrir uma vaga, você segue para o site

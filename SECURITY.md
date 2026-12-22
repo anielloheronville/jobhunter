@@ -16,7 +16,7 @@ O relato fica visível só para quem mantém o projeto. Não inclua o seu currí
 
 - Algo que faça o app enviar o currículo, as vagas ou o histórico para fora do computador sem ação do usuário.
 - Execução de código a partir de um currículo, de uma página de vaga ou de uma resposta de plataforma.
-- Abertura de endereços fora da lista de sites permitidos.
+- Abertura de endereços fora da lista de sites permitidos, a não ser o link que a própria pessoa informou em uma vaga colada e confirmou.
 - Qualquer forma de a interface alcançar o sistema além das funções previstas.
 
 Um match que pareceu errado ou uma plataforma que parou de responder não é falha de segurança: para isso, abra uma issue comum.
@@ -49,7 +49,7 @@ The report is visible only to the project maintainers. Do not include your résu
 
 - Anything that makes the app send the résumé, jobs or history out of the computer without a user action.
 - Code execution from a résumé, a job page or a platform response.
-- Opening addresses outside the list of allowed sites.
+- Opening addresses outside the list of allowed sites, except the link the user entered for a pasted job and confirmed.
 - Any way for the interface to reach the system beyond the intended functions.
 
 A match that looked wrong or a platform that stopped responding is not a security issue: open a regular issue for those.

@@ -45,6 +45,11 @@ function mensagemDaMudanca(anterior: StatusVaga, novo: StatusVaga): string {
 export interface AcoesDeVaga {
   /** Abre a vaga original no navegador. Devolve `false` se não foi possível. */
   abrir: (id: number, plataforma?: Plataforma) => Promise<boolean>;
+  /**
+   * Abre o link que a pessoa informou ao colar a vaga, quando ele é de um site que o app não
+   * conhece. Só depois de ela ver o endereço inteiro e confirmar.
+   */
+  abrirLinkColado: (id: number) => Promise<boolean>;
   /** Muda o status e oferece "Desfazer". Devolve `false` se não foi possível. */
   definirStatus: (vaga: VagaAlvo, status: StatusVaga) => Promise<boolean>;
 }
@@ -71,6 +76,15 @@ export function useAcoesDeVaga(aposMudar?: () => void): AcoesDeVaga {
         avisar({ tipo: 'erro', mensagem: 'Não foi possível abrir a vaga no navegador. Tente de novo.' });
         return false;
       }
+    },
+    [avisar],
+  );
+
+  const abrirLinkColado = useCallback(
+    async (id: number) => {
+      const abriu = await window.jobhunter.abrirLinkDaVagaColada(id).catch(() => false);
+      if (!abriu) avisar({ tipo: 'erro', mensagem: 'Não foi possível abrir o link desta vaga no navegador. Tente de novo.' });
+      return abriu;
     },
     [avisar],
   );
@@ -105,7 +119,7 @@ export function useAcoesDeVaga(aposMudar?: () => void): AcoesDeVaga {
     [avisar, aposMudar],
   );
 
-  return useMemo(() => ({ abrir, definirStatus }), [abrir, definirStatus]);
+  return useMemo(() => ({ abrir, abrirLinkColado, definirStatus }), [abrir, abrirLinkColado, definirStatus]);
 }
 
 /** Devolve a função que abre, no navegador, uma busca de cursos sobre uma competência. */

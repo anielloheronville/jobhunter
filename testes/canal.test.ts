@@ -362,6 +362,49 @@ test('atendente e trava juntos: os dados só saem depois da senha certa, e deixa
   assert.equal(apagamentos(), 1);
 });
 
+test('atendente: vaga colada, links, atalhos e fontes novas ficam recusados com o app bloqueado', async () => {
+  const { repositorio, funcoes, trava } = await montar();
+  // Um perfil de antes das fontes novas, para haver o que decidir.
+  repositorio.gravarDocumento('perfil', { cargos: ['Vendedor'], plataformas: ['gupy', 'vagas'] });
+  const abertos: string[] = [];
+  const abrir = (url: string) => abertos.push(url) > 0;
+  const naoUsado = async () => {
+    throw new Error('Nenhuma busca neste teste');
+  };
+  const motor = criarMotor({
+    repositorio,
+    dicionario: DICIONARIO_DE_TESTE,
+    adaptadores: (['gupy', 'vagas', 'solides'] as const).map((plataforma) => ({ plataforma, buscar: naoUsado, detalhar: naoUsado })),
+    abrirExterno: abrir,
+    abrirLinkConfirmado: abrir,
+  });
+  const atender = criarAtendente({ tabela: montarTabela(motor, funcoes), bloqueado: trava.bloqueado, encerrado: () => false });
+  const pedido = { texto: 'Requisitos: SQL e Excel. '.repeat(5), titulo: 'Analista', url: 'https://exemplo.com.br/vaga' };
+  // Já existe uma vaga colada quando o app é bloqueado: nem o link dela pode ser aberto.
+  const { id } = await motor.analisarVagaColada({ ...pedido, titulo: 'Anterior', texto: `${pedido.texto} Outra.` });
+
+  const chamadas: Array<[nome: string, argumentos: unknown[]]> = [
+    ['analisarVagaColada', [pedido]],
+    ['abrirLinkDaVagaColada', [id]],
+    ['abrirBuscaNoSite', ['indeed', 'Vendedor']],
+    ['decidirFontesNovas', [true]],
+  ];
+  for (const [nome, argumentos] of chamadas) await assert.rejects(atender(true, nome, argumentos), /^Error: O app está bloqueado$/, nome);
+  assert.deepEqual(abertos, []);
+  assert.equal((await motor.listarVagas()).length, 1);
+  assert.deepEqual((await motor.obterPerfil()).plataformas, ['gupy', 'vagas']);
+
+  await atender(true, 'desbloquear', [SENHA]);
+  const respostas = [];
+  for (const [nome, argumentos] of chamadas) respostas.push(await atender(true, nome, argumentos));
+  assert.deepEqual(respostas[0], { id: id + 1, nova: true, outroTexto: false });
+  assert.deepEqual(respostas.slice(1, 3), [true, true]);
+  assert.deepEqual((respostas[3] as { plataformas: string[] }).plataformas, ['gupy', 'vagas', 'solides']);
+  assert.deepEqual(abertos, ['https://exemplo.com.br/vaga', 'https://br.indeed.com/jobs?q=Vendedor']);
+  // O atalho antigo, só do LinkedIn, deixou de existir.
+  await assert.rejects(atender(true, 'abrirBuscaNoLinkedin', ['Vendedor']), /Chamada não reconhecida/);
+});
+
 // --- Notificações -----------------------------------------------------------------------
 
 function alerta(id: number, score: number, titulo: string, empresa: string): Alerta {
@@ -390,14 +433,14 @@ function alerta(id: number, score: number, titulo: string, empresa: string): Ale
 }
 
 test('notificação: com o app aberto, diz a vaga e a empresa; sem alertas, não há aviso', () => {
-  const um = [alerta(1, 92, 'Analista de Dados Pleno', 'Brava Energia')];
+  const um = [alerta(1, 92, 'Analista de Dados Pleno', 'Padaria Exemplo')];
   const varios = [...um, alerta(2, 85, 'Cientista de Dados', 'Varejo Brasil'), alerta(3, 80, 'Analista de BI', 'Outra')];
 
   assert.equal(textoDoAvisoDeVagas([], false), null);
   assert.equal(textoDoAvisoDeVagas([], true), null);
   assert.deepEqual(textoDoAvisoDeVagas(um, false), {
     title: 'Nova vaga com 92% de match',
-    body: 'Analista de Dados Pleno\nBrava Energia',
+    body: 'Analista de Dados Pleno\nPadaria Exemplo',
   });
   assert.deepEqual(textoDoAvisoDeVagas(varios, false), {
     title: '3 novas vagas compatíveis',
@@ -406,7 +449,7 @@ test('notificação: com o app aberto, diz a vaga e a empresa; sem alertas, não
 });
 
 test('notificação: com o app bloqueado, o texto é genérico e não traz nada das vagas', () => {
-  const um = [alerta(1, 92, 'Analista de Dados Pleno', 'Brava Energia')];
+  const um = [alerta(1, 92, 'Analista de Dados Pleno', 'Padaria Exemplo')];
   const varios = [...um, alerta(2, 85, 'Cientista de Dados', 'Varejo Brasil')];
   const generico = { title: 'Há novas vagas compatíveis', body: 'Abra o JobHunter para ver.' };
 
@@ -414,7 +457,7 @@ test('notificação: com o app bloqueado, o texto é genérico e não traz nada 
     const texto = textoDoAvisoDeVagas(alertas, true);
     assert.deepEqual(texto, generico);
     const tudo = JSON.stringify(texto);
-    for (const dado of ['Analista', 'Cientista', 'Brava', 'Varejo', '92', '85']) assert.ok(!tudo.includes(dado), dado);
+    for (const dado of ['Analista', 'Cientista', 'Padaria', 'Varejo', '92', '85']) assert.ok(!tudo.includes(dado), dado);
   }
 });
 

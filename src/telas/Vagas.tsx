@@ -1,7 +1,8 @@
-// Vagas: lista com busca, filtros e ordenação à esquerda; detalhe da vaga escolhida à direita.
-// Em janelas estreitas aparece uma coisa de cada vez (a lista ou o detalhe).
+// Vagas: lista com busca, filtros e ordenação à esquerda; à direita, o detalhe da vaga escolhida
+// ou o painel "Analisar uma vaga". Em janelas estreitas aparece uma coisa de cada vez (a lista ou
+// o que estaria à direita).
 
-import { ArrowRight, Briefcase, Check, FileUp, MousePointerClick, RefreshCw, Search, SearchX, SlidersHorizontal, Target } from 'lucide-react';
+import { ArrowRight, Briefcase, Check, ClipboardPaste, FileUp, MousePointerClick, RefreshCw, Search, SearchX, SlidersHorizontal, Target } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { Modalidade, Plataforma, VagaListada } from '../../core/dominio.ts';
@@ -17,15 +18,16 @@ import { enderecoDe } from '../nucleo/rotas.ts';
 import { useAgora } from '../nucleo/useAgora.ts';
 import { useConsulta } from '../nucleo/useConsulta.ts';
 import {
+  fontesDaVaga,
   linhaDeApoioDaVaga,
+  LISTA_DE_FONTES_DE_VAGAS,
   LISTA_DE_MODALIDADES,
-  LISTA_DE_PLATAFORMAS,
   NOME_DA_MODALIDADE,
-  PLATAFORMAS,
-  plataformasDaVaga,
+  nomeDaFonteDaVaga,
   plural,
   tempoRelativo,
 } from '../textos.ts';
+import { AnalisarVaga } from './AnalisarVaga.tsx';
 import { DetalheDaVaga } from './DetalheDaVaga.tsx';
 import {
   aoPrepararFiltroDeVagas,
@@ -37,6 +39,7 @@ import {
   paraFiltroDaApi,
 } from './filtroDeVagas.ts';
 import type { FiltroDaTela, FiltroDeStatus } from './filtroDeVagas.ts';
+import { PARAMETRO_DE_ANALISAR } from './rascunhoDaVagaColada.ts';
 
 /** Limite padrão do motor para uma lista; ao atingi-lo, avisamos que pode haver mais vagas. */
 const LIMITE_DA_LISTA = 200;
@@ -80,9 +83,7 @@ function ItemDaLista({ vaga, selecionada, agora }: { vaga: VagaListada; selecion
   const nova = vaga.status === 'nova';
   const detalhes = [
     vaga.modalidade ? NOME_DA_MODALIDADE[vaga.modalidade] : null,
-    plataformasDaVaga(vaga)
-      .map((plataforma) => PLATAFORMAS[plataforma].nome)
-      .join(' + '),
+    fontesDaVaga(vaga).map(nomeDaFonteDaVaga).join(' + '),
     tempoRelativo(vaga.vistaPrimeiroEm, agora),
   ].filter(Boolean);
 
@@ -120,6 +121,9 @@ function ItemDaLista({ vaga, selecionada, agora }: { vaga: VagaListada; selecion
 export function Vagas({ parametro }: { parametro: string | null }) {
   const { resumo, busca, iniciarBusca, iniciandoBusca } = useDadosDoApp();
   const idSelecionado = parametro !== null && /^\d+$/.test(parametro) ? Number(parametro) : null;
+  const analisando = parametro === PARAMETRO_DE_ANALISAR;
+  /** O lado direito tem algo a mostrar; em janelas estreitas, ele toma o lugar da lista. */
+  const painelAberto = idSelecionado !== null || analisando;
 
   const [filtro, setFiltro] = useState<FiltroDaTela>(filtroGuardado);
   const [textoDigitado, setTextoDigitado] = useState(filtro.texto);
@@ -187,11 +191,11 @@ export function Vagas({ parametro }: { parametro: string | null }) {
       ?.scrollIntoView({ block: 'nearest' });
   }, [idSelecionado, listaCarregada]);
 
-  // Cada vaga aberta começa a ser lida do topo.
+  // Cada vaga aberta (e o painel de analisar) começa a ser lida do topo.
   const painelDoDetalhe = useRef<HTMLElement>(null);
   useEffect(() => {
     if (painelDoDetalhe.current) painelDoDetalhe.current.scrollTop = 0;
-  }, [idSelecionado]);
+  }, [idSelecionado, analisando]);
 
   function aoTeclarNaLista(evento: KeyboardEvent<HTMLUListElement>) {
     if (evento.key !== 'ArrowDown' && evento.key !== 'ArrowUp') return;
@@ -278,13 +282,27 @@ export function Vagas({ parametro }: { parametro: string | null }) {
   }
 
   return (
-    <Tela titulo="Vagas" apoio="Tudo o que o app encontrou, com o match de cada vaga." corpo="livre">
+    <Tela
+      titulo="Vagas"
+      apoio="Tudo o que o app encontrou e o que você colou, com o match de cada vaga."
+      corpo="livre"
+      acoes={
+        <LinkBotao
+          href={enderecoDe('vagas', PARAMETRO_DE_ANALISAR)}
+          variante={analisando ? 'suave' : 'secundario'}
+          icone={ClipboardPaste}
+          aria-current={analisando ? 'page' : undefined}
+        >
+          Analisar uma vaga
+        </LinkBotao>
+      }
+    >
       <div className="@container/vagas flex min-h-0 min-w-0 flex-1">
-        {/* Lista: some em janelas estreitas quando há uma vaga aberta. */}
+        {/* Lista: some em janelas estreitas quando o painel da direita está em uso. */}
         <section
           aria-label="Lista de vagas"
           className={`min-h-0 w-full flex-col border-borda @3xl/vagas:flex @3xl/vagas:w-[23.5rem] @3xl/vagas:shrink-0 @3xl/vagas:border-r ${
-            idSelecionado === null ? 'flex' : 'hidden'
+            painelAberto ? 'hidden' : 'flex'
           }`}
         >
           <div className="shrink-0 space-y-2.5 border-b border-borda px-4 py-3">
@@ -380,15 +398,15 @@ export function Vagas({ parametro }: { parametro: string | null }) {
               </fieldset>
 
               <fieldset>
-                <legend className="text-xs font-semibold text-texto-suave">Plataforma</legend>
+                <legend className="text-xs font-semibold text-texto-suave">Fonte</legend>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {LISTA_DE_PLATAFORMAS.map((plataforma: Plataforma) => (
+                  {LISTA_DE_FONTES_DE_VAGAS.map((fonte: Plataforma) => (
                     <OpcaoDeFiltro
-                      key={plataforma}
-                      ativa={filtro.plataformas.includes(plataforma)}
-                      aoAlternar={() => setFiltro({ ...filtro, plataformas: alternarItem(filtro.plataformas, plataforma) })}
+                      key={fonte}
+                      ativa={filtro.plataformas.includes(fonte)}
+                      aoAlternar={() => setFiltro({ ...filtro, plataformas: alternarItem(filtro.plataformas, fonte) })}
                     >
-                      {PLATAFORMAS[plataforma].nome}
+                      {nomeDaFonteDaVaga(fonte)}
                     </OpcaoDeFiltro>
                   ))}
                 </div>
@@ -441,22 +459,32 @@ export function Vagas({ parametro }: { parametro: string | null }) {
           </div>
         </section>
 
-        {/* Detalhe: em janelas estreitas ocupa a tela toda quando há uma vaga aberta. */}
+        {/* Detalhe ou "Analisar uma vaga": em janelas estreitas ocupa a tela toda. */}
         <section
           ref={painelDoDetalhe}
-          aria-label="Detalhe da vaga"
+          aria-label={analisando ? 'Analisar uma vaga' : 'Detalhe da vaga'}
           className={`@container/detalhe min-h-0 min-w-0 flex-1 overflow-y-auto @3xl/vagas:block ${
-            idSelecionado === null ? 'hidden' : 'block'
+            painelAberto ? 'block' : 'hidden'
           }`}
         >
-          {idSelecionado === null ? (
+          {analisando ? (
+            <AnalisarVaga />
+          ) : idSelecionado === null ? (
             <div className="flex h-full flex-col items-center justify-center px-8 text-center">
               <span className="inline-flex size-12 items-center justify-center rounded-full bg-realce text-texto-apagado">
                 <MousePointerClick size={24} aria-hidden="true" />
               </span>
               <h2 className="mt-4 text-base font-semibold text-texto">Escolha uma vaga na lista</h2>
               <p className="mt-1 max-w-sm text-sm text-texto-suave">
-                Aqui aparecem o percentual de match, o que você já tem, o que falta e a descrição completa.
+                Aqui aparecem o percentual de match, o que você já tem, o que falta e a descrição completa. Encontrou uma vaga
+                em outro lugar?{' '}
+                <a
+                  href={enderecoDe('vagas', PARAMETRO_DE_ANALISAR)}
+                  className="rounded-sm font-medium text-destaque hover:underline"
+                >
+                  Cole o texto dela
+                </a>
+                .
               </p>
             </div>
           ) : (

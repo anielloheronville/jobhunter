@@ -1,8 +1,8 @@
 // Tipos de dados compartilhados entre o motor local (processo principal) e a interface.
 
-import type { Modalidade, Plataforma } from './adapters/tipos.ts';
+import type { Modalidade, Plataforma, PlataformaDeBusca } from './adapters/tipos.ts';
 
-export type { Modalidade, Plataforma };
+export type { Modalidade, Plataforma, PlataformaDeBusca };
 
 // ---------------------------------------------------------------------------
 // Vagas
@@ -12,7 +12,8 @@ export type StatusVaga = 'nova' | 'visualizada' | 'salva' | 'candidatado' | 'ign
 
 export interface OrigemDaVaga {
   plataforma: Plataforma;
-  url: string;
+  /** Página original da vaga. `null` só na vaga colada pela pessoa sem informar o link. */
+  url: string | null;
 }
 
 /**
@@ -86,6 +87,25 @@ export interface FiltroDeVagas {
   limite?: number;
 }
 
+/** O que a pessoa informa em "Analisar uma vaga": o texto que ela copiou de qualquer lugar. */
+export interface VagaColada {
+  texto: string;
+  titulo: string;
+  empresa?: string;
+  /** Cidade e UF, como a pessoa escrever. */
+  local?: string;
+  /** Link do anúncio, só para reabrir depois: o app nunca baixa essa página. */
+  url?: string;
+}
+
+export interface ResultadoDaVagaColada {
+  id: number;
+  /** `false` quando a vaga já estava no app (colada antes, ou encontrada por uma busca). */
+  nova: boolean;
+  /** `true` quando a vaga encontrada por uma busca já tinha outra descrição: é com ela que o match é feito. */
+  outroTexto: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Currículo
 // ---------------------------------------------------------------------------
@@ -121,8 +141,24 @@ export interface PerfilBusca {
   /** Lista vazia significa qualquer modalidade. */
   modalidades: Modalidade[];
   /** Plataformas consultadas nas buscas. */
-  plataformas: Plataforma[];
+  plataformas: PlataformaDeBusca[];
 }
+
+/**
+ * Sites em que o app abre uma busca no navegador, com a conta da própria pessoa. Ele só monta o
+ * endereço (core/coleta/atalhos.ts); não lê nada desses sites.
+ */
+export type SiteDeBusca =
+  | 'linkedin'
+  | 'indeed'
+  | 'catho'
+  | 'infojobs'
+  | 'google'
+  | 'trampos'
+  | 'remotar'
+  | 'geekhunter'
+  | 'sine'
+  | 'ciee';
 
 // ---------------------------------------------------------------------------
 // Alertas
@@ -244,7 +280,7 @@ export interface NovaSenha {
 // ---------------------------------------------------------------------------
 
 export interface EstadoConector {
-  plataforma: Plataforma;
+  plataforma: PlataformaDeBusca;
   /** "suspenso": bloqueado pelo site, em pausa de 24 horas. "desativado": desligado no perfil. */
   situacao: 'ok' | 'falha' | 'suspenso' | 'desativado';
   /** Explicação em linguagem simples quando a situação não é "ok". */
@@ -296,6 +332,11 @@ export interface ResumoGeral {
   temPerfil: boolean;
   /** As vagas ativas de maior match, para destaque na tela inicial. */
   recomendadas: VagaListada[];
+  /**
+   * Plataformas que o app passou a oferecer depois de o perfil ser salvo e sobre as quais a
+   * pessoa ainda não decidiu. Ficam desligadas até ela responder (`decidirFontesNovas`).
+   */
+  fontesNovas: PlataformaDeBusca[];
 }
 
 export type AssuntoDeMudanca = 'vagas' | 'alertas' | 'busca' | 'curriculo' | 'perfil' | 'configuracoes';

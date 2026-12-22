@@ -2,7 +2,7 @@ import { Bookmark, Check, CircleAlert, Eye, EyeOff, Send, Sparkles } from 'lucid
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Plataforma, StatusVaga } from '../../core/dominio.ts';
-import { NOME_DO_STATUS, PLATAFORMAS } from '../textos.ts';
+import { nomeDaFonteDaVaga, NOME_DO_STATUS } from '../textos.ts';
 
 export type TomDaEtiqueta = 'neutro' | 'contorno' | 'destaque' | 'sucesso' | 'atencao' | 'perigo';
 
@@ -52,8 +52,13 @@ export function EtiquetaDeCompetencia({ rotulo, situacao }: { rotulo: string; si
   );
 }
 
-export function EtiquetaDePlataforma({ plataforma }: { plataforma: Plataforma }) {
-  return <Etiqueta tom="contorno">{PLATAFORMAS[plataforma].nome}</Etiqueta>;
+/** De onde a vaga veio: o nome da plataforma ou "Colada por você". */
+export function EtiquetaDaFonte({ fonte }: { fonte: Plataforma }) {
+  return (
+    <Etiqueta tom="contorno" prefixoFalado="Fonte:">
+      {nomeDaFonteDaVaga(fonte)}
+    </Etiqueta>
+  );
 }
 
 const APARENCIA_DO_STATUS: Record<StatusVaga, { tom: TomDaEtiqueta; icone: LucideIcon }> = {

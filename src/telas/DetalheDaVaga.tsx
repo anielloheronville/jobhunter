@@ -11,32 +11,40 @@ import {
   Clock,
   ExternalLink,
   EyeOff,
+  Globe,
   Laptop,
   MapPin,
+  Pencil,
   SearchX,
   Send,
 } from 'lucide-react';
-import { Fragment, useEffect, useId, useMemo, useRef } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { StatusVaga, VagaListada } from '../../core/dominio.ts';
+import { linkPermitido } from '../../core/coleta/links.ts';
 import { ehTituloDeSecao } from '../../core/match/secoes.ts';
+import { comoAbrirAVaga, dadosParaCorrigir, linkDaVagaColada } from '../../core/vagaColada.ts';
 import { GapsDaVaga, ResumoDoMatch } from '../componentes/AnaliseDaVaga.tsx';
 import { Botao, LinkBotao } from '../componentes/Botao.tsx';
 import { AvisoDeErro, Cartao, Esqueleto, EstadoVazio } from '../componentes/Estados.tsx';
 import { Etiqueta, EtiquetaDeStatus } from '../componentes/Etiquetas.tsx';
 import { MOTIVO_DE_NAO_SALVAR, useAcoesDeVaga } from '../nucleo/acoesDeVaga.ts';
+import type { AcoesDeVaga } from '../nucleo/acoesDeVaga.ts';
 import { useTelaPronta } from '../nucleo/prontidao.tsx';
-import { enderecoDe } from '../nucleo/rotas.ts';
+import { enderecoDe, navegar } from '../nucleo/rotas.ts';
 import { useAgora } from '../nucleo/useAgora.ts';
 import { useConsulta } from '../nucleo/useConsulta.ts';
 import {
+  fontesDaVaga,
   listar,
   NOME_DA_MODALIDADE,
+  nomeDaFonteDaVaga,
   PLATAFORMAS,
   plataformasDaVaga,
   publicadaHa,
   situacaoDoPrazo,
   tempoRelativoEmFrase,
 } from '../textos.ts';
+import { guardarRascunhoDaVagaColada, PARAMETRO_DE_ANALISAR } from './rascunhoDaVagaColada.ts';
 
 // ---------------------------------------------------------------------------
 // Descrição
@@ -121,6 +129,107 @@ function Descricao({ texto }: { texto: string }) {
 }
 
 // ---------------------------------------------------------------------------
+// Fonte da vaga
+// ---------------------------------------------------------------------------
+
+const CLASSES_DO_LINK_DA_FONTE =
+  'inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-destaque hover:underline';
+
+/**
+ * "Fonte: Gupy, Himalayas": o crédito de cada lugar de onde a vaga veio, com o link para a página
+ * original nele. Na vaga colada, o link é o que a pessoa informou, se informou algum.
+ */
+function FonteDaVaga({ vaga, acoes, aoPedirConfirmacao }: { vaga: VagaListada; acoes: AcoesDeVaga; aoPedirConfirmacao: () => void }) {
+  const linkColado = linkDaVagaColada(vaga);
+  return (
+    <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-texto-suave">
+      <span className="inline-flex items-center gap-1.5">
+        <Globe size={15} className="text-texto-apagado" aria-hidden="true" />
+        Fonte:
+      </span>
+      {fontesDaVaga(vaga).map((fonte) => {
+        const nome = nomeDaFonteDaVaga(fonte);
+        if (fonte !== 'manual') {
+          return (
+            <button
+              key={fonte}
+              type="button"
+              aria-label={`${nome}: abrir a página original no navegador`}
+              title={`Abre a página original ${PLATAFORMAS[fonte].em}, no seu navegador`}
+              onClick={() => void acoes.abrir(vaga.id, fonte)}
+              className={CLASSES_DO_LINK_DA_FONTE}
+            >
+              {nome}
+              <ExternalLink size={13} aria-hidden="true" />
+            </button>
+          );
+        }
+        if (linkColado === null) return <span key={fonte}>{nome}</span>;
+        return (
+          <button
+            key={fonte}
+            type="button"
+            aria-label={`${nome}: abrir o link que você informou`}
+            title={linkColado}
+            onClick={() => (linkPermitido(linkColado) ? void acoes.abrir(vaga.id, 'manual') : aoPedirConfirmacao())}
+            className={CLASSES_DO_LINK_DA_FONTE}
+          >
+            {nome}
+            <ExternalLink size={13} aria-hidden="true" />
+          </button>
+        );
+      })}
+    </p>
+  );
+}
+
+/** O endereço inteiro de um site que o app não conhece, para a pessoa conferir antes de abrir. */
+function ConfirmacaoDoLink({ link, aoAbrir, aoCancelar }: { link: string; aoAbrir: () => void; aoCancelar: () => void }) {
+  const id = useId();
+  const caixa = useRef<HTMLDivElement>(null);
+  // Leva o foco (e a leitura em voz alta) para o endereço que precisa ser conferido, e o devolve ao
+  // botão de onde ele veio.
+  useEffect(() => {
+    const anterior = document.activeElement;
+    caixa.current?.focus();
+    return () => {
+      if (anterior instanceof HTMLElement) anterior.focus();
+    };
+  }, []);
+  return (
+    <div
+      ref={caixa}
+      role="group"
+      tabIndex={-1}
+      aria-labelledby={`${id}-titulo`}
+      aria-describedby={`${id}-endereco`}
+      onKeyDown={(evento) => {
+        if (evento.key === 'Escape') aoCancelar();
+      }}
+      className="mt-4 animate-surgir rounded-xl border border-atencao-borda bg-atencao-suave p-4 outline-none"
+    >
+      <p id={`${id}-titulo`} className="text-sm font-semibold text-texto">
+        O app não conhece este site. Confira o endereço antes de abrir.
+      </p>
+      <p id={`${id}-endereco`} className="mt-2 rounded-lg bg-superficie px-3 py-2 text-sm break-all text-texto">
+        {link}
+      </p>
+      <p className="mt-2 text-xs text-texto-suave">
+        É o link que você informou ao colar a vaga. Se algo no endereço parecer estranho, não abra.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Botao tamanho="p" iconeNoFim={ExternalLink} onClick={aoAbrir}>
+          Abrir este endereço
+        </Botao>
+        <Botao tamanho="p" variante="fantasma" onClick={aoCancelar}>
+          Cancelar
+        </Botao>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Detalhe
 // ---------------------------------------------------------------------------
 
@@ -143,6 +252,8 @@ export function DetalheDaVaga({ id, resumida, aoMudar }: Propriedades) {
   });
   const agora = useAgora(60_000);
   const idDoMotivoDeNaoSalvar = useId();
+  /** O link colado é de um site desconhecido e a pessoa pediu para abrir: falta ela conferir o endereço. */
+  const [conferindoLink, setConferindoLink] = useState(false);
 
   const completa = consulta.dados;
 
@@ -208,9 +319,12 @@ export function DetalheDaVaga({ id, resumida, aoMudar }: Propriedades) {
   }
 
   const plataformas = plataformasDaVaga(vaga);
+  const abertura = comoAbrirAVaga(vaga);
+  const linkColado = linkDaVagaColada(vaga);
   const publicada = publicadaHa(vaga.publicadaEm, agora);
   const prazo = situacaoDoPrazo(vaga.prazo, agora);
   const descricao = completa?.descricao ?? null;
+  const paraCorrigir = completa ? dadosParaCorrigir(completa) : null;
   // O status é um só: salvar uma vaga com candidatura registrada apagaria essa marcação.
   const jaCandidatada = vaga.status === 'candidatado';
 
@@ -228,7 +342,7 @@ export function DetalheDaVaga({ id, resumida, aoMudar }: Propriedades) {
         <div className="flex flex-wrap items-center gap-2">
           <EtiquetaDeStatus status={vaga.status} />
           <span className="text-xs text-texto-apagado">
-            Encontrada {tempoRelativoEmFrase(vaga.vistaPrimeiroEm, agora)}
+            {plataformas.length > 0 ? 'Encontrada' : 'Colada por você'} {tempoRelativoEmFrase(vaga.vistaPrimeiroEm, agora)}
             {plataformas.length > 0 && ` ${listar(plataformas.map((plataforma) => PLATAFORMAS[plataforma].em))}`}
           </span>
         </div>
@@ -249,6 +363,8 @@ export function DetalheDaVaga({ id, resumida, aoMudar }: Propriedades) {
             </span>
           )}
         </p>
+
+        <FonteDaVaga vaga={vaga} acoes={acoes} aoPedirConfirmacao={() => setConferindoLink(true)} />
 
         <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Informações da vaga">
           {vaga.modalidade && (
@@ -287,13 +403,12 @@ export function DetalheDaVaga({ id, resumida, aoMudar }: Propriedades) {
         </ul>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          {plataformas.length <= 1 ? (
+          {abertura === 'sem-link' ? null : plataformas.length <= 1 ? (
             <Botao
               variante="primario"
               iconeNoFim={ExternalLink}
-              disabled={plataformas.length === 0}
-              title={plataformas[0] ? `Abre ${PLATAFORMAS[plataformas[0]].em}, no seu navegador` : undefined}
-              onClick={() => void acoes.abrir(vaga.id, plataformas[0])}
+              title={plataformas[0] ? `Abre ${PLATAFORMAS[plataformas[0]].em}, no seu navegador` : (linkColado ?? undefined)}
+              onClick={() => (abertura === 'confirmar' ? setConferindoLink(true) : void acoes.abrir(vaga.id, plataformas[0]))}
             >
               Abrir vaga
             </Botao>
@@ -310,7 +425,7 @@ export function DetalheDaVaga({ id, resumida, aoMudar }: Propriedades) {
             ))
           )}
 
-          <span className="mx-1 hidden h-6 w-px bg-borda @lg/detalhe:block" aria-hidden="true" />
+          {abertura !== 'sem-link' && <span className="mx-1 hidden h-6 w-px bg-borda @lg/detalhe:block" aria-hidden="true" />}
 
           <Botao
             icone={Bookmark}
@@ -334,7 +449,31 @@ export function DetalheDaVaga({ id, resumida, aoMudar }: Propriedades) {
           <Botao variante="fantasma" icone={EyeOff} aria-pressed={vaga.status === 'ignorada'} onClick={() => alternar('ignorada')}>
             {vaga.status === 'ignorada' ? 'Ignorada' : 'Ignorar'}
           </Botao>
+          {paraCorrigir && (
+            <Botao
+              variante="fantasma"
+              icone={Pencil}
+              title="Volta ao que você informou ao colar esta vaga"
+              onClick={() => {
+                guardarRascunhoDaVagaColada(paraCorrigir);
+                navegar('vagas', PARAMETRO_DE_ANALISAR);
+              }}
+            >
+              Corrigir dados
+            </Botao>
+          )}
         </div>
+
+        {conferindoLink && linkColado !== null && (
+          <ConfirmacaoDoLink
+            link={linkColado}
+            aoAbrir={() => {
+              setConferindoLink(false);
+              void acoes.abrirLinkColado(vaga.id);
+            }}
+            aoCancelar={() => setConferindoLink(false)}
+          />
+        )}
       </header>
 
       <div className="mt-6 space-y-4">

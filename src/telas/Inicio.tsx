@@ -11,6 +11,7 @@ import {
   ExternalLink,
   FileUp,
   LoaderCircle,
+  Radar,
   RefreshCw,
   Send,
   Sparkles,
@@ -19,8 +20,10 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { EstadoBusca, EstadoConector, ResumoGeral, VagaListada } from '../../core/dominio.ts';
+import { comoAbrirAVaga } from '../../core/vagaColada.ts';
 import { Botao, LinkBotao } from '../componentes/Botao.tsx';
 import { CartaoDeVaga } from '../componentes/CartaoDeVaga.tsx';
 import { AvisoDeErro, Cartao, Esqueleto, EsqueletoDeLista, EstadoVazio, Secao } from '../componentes/Estados.tsx';
@@ -28,6 +31,7 @@ import { Etiqueta } from '../componentes/Etiquetas.tsx';
 import type { TomDaEtiqueta } from '../componentes/Etiquetas.tsx';
 import { Tela } from '../componentes/Tela.tsx';
 import { useAcoesDeVaga } from '../nucleo/acoesDeVaga.ts';
+import { useAvisar } from '../nucleo/avisos.tsx';
 import { useDadosDoApp } from '../nucleo/dadosDoApp.tsx';
 import { useTelaPronta } from '../nucleo/prontidao.tsx';
 import { enderecoDe } from '../nucleo/rotas.ts';
@@ -35,6 +39,7 @@ import { useAgora } from '../nucleo/useAgora.ts';
 import {
   dataEHora,
   duracao,
+  listar,
   motivoDaBuscaSemConsulta,
   numero,
   PLATAFORMAS,
@@ -45,6 +50,7 @@ import {
 } from '../textos.ts';
 import { prepararExibicaoDeAlertas } from './exibicaoDeAlertas.ts';
 import { prepararFiltroDeVagas } from './filtroDeVagas.ts';
+import { ligarNoRascunhoDoPerfil } from './rascunhoDoPerfil.ts';
 
 // ---------------------------------------------------------------------------
 // Indicadores
@@ -204,6 +210,87 @@ function ProximosPassos({ resumo }: { resumo: ResumoGeral }) {
 }
 
 // ---------------------------------------------------------------------------
+// Fontes novas
+// ---------------------------------------------------------------------------
+
+/**
+ * Aviso de que o app passou a oferecer outras plataformas. Elas ficam desligadas até a pessoa
+ * decidir, porque ligar é passar a mandar os cargos dela para mais sites. Qualquer uma das duas
+ * respostas encerra o assunto; depois, a escolha fica em Vagas em Vista.
+ */
+function FontesNovas({ resumo }: { resumo: ResumoGeral }) {
+  const { resumo: consultaDoResumo, busca, iniciarBusca } = useDadosDoApp();
+  const avisar = useAvisar();
+  const [respondendo, setRespondendo] = useState<'ligar' | 'agora-nao' | null>(null);
+  const fontes = resumo.fontesNovas;
+  if (fontes.length === 0) return null;
+  const nomes = listar(fontes.map((fonte) => PLATAFORMAS[fonte].nome));
+
+  async function decidir(ligar: boolean) {
+    if (respondendo) return;
+    setRespondendo(ligar ? 'ligar' : 'agora-nao');
+    try {
+      await window.jobhunter.decidirFontesNovas(ligar);
+      if (ligar) ligarNoRascunhoDoPerfil(fontes);
+      avisar(
+        ligar
+          ? {
+              tipo: 'sucesso',
+              mensagem: `Pronto. As próximas buscas também consultam ${listar(fontes.map((fonte) => PLATAFORMAS[fonte].objeto))}.`,
+              acao: resumo.temPerfil ? { rotulo: 'Buscar agora', executar: iniciarBusca } : undefined,
+            }
+          : { tipo: 'info', mensagem: 'Tudo bem. Se mudar de ideia, ligue as fontes novas em Vagas em Vista.' },
+      );
+    } catch {
+      avisar({ tipo: 'erro', mensagem: 'Não foi possível guardar sua escolha. Tente de novo em instantes.' });
+    } finally {
+      setRespondendo(null);
+      consultaDoResumo.recarregar();
+      busca.recarregar();
+    }
+  }
+
+  return (
+    <section
+      aria-labelledby="fontes-novas"
+      className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-borda bg-superficie px-4 py-3"
+    >
+      <Radar size={18} className="shrink-0 text-destaque" aria-hidden="true" />
+      <div className="min-w-0 flex-1 basis-72">
+        <h2 id="fontes-novas" className="text-sm font-medium text-texto">
+          {fontes.length === 1 ? 'Nova fonte' : 'Novas fontes'} de vagas: {nomes}
+        </h2>
+        <p className="mt-0.5 text-xs text-texto-suave">
+          {fontes.length === 1
+            ? 'Está desligada. Se você ligar, os cargos que procura também serão enviados a esse site nas buscas.'
+            : 'Estão desligadas. Se você ligar, os cargos que procura também serão enviados a esses sites nas buscas.'}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Botao
+          tamanho="p"
+          variante="suave"
+          carregando={respondendo === 'ligar'}
+          disabled={respondendo !== null}
+          onClick={() => void decidir(true)}
+        >
+          Ligar
+        </Botao>
+        <Botao
+          tamanho="p"
+          variante="fantasma"
+          carregando={respondendo === 'agora-nao'}
+          disabled={respondendo !== null}
+          onClick={() => void decidir(false)}
+        >
+          Agora não
+        </Botao>
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Andamento da busca
 // ---------------------------------------------------------------------------
 
@@ -275,7 +362,7 @@ function Plataformas({ estado }: { estado: EstadoBusca }) {
                   {explicacao && <p className="mt-1.5 text-xs text-texto-suave">{explicacao}</p>}
                   {conector.situacao === 'desativado' && (
                     <a href={enderecoDe('perfil')} className="mt-1 inline-block rounded-sm text-xs font-medium text-destaque hover:underline">
-                      Ligar de novo
+                      Ligar em Vagas em Vista
                     </a>
                   )}
                 </li>
@@ -373,9 +460,16 @@ function Recomendadas({ resumo, estado }: { resumo: ResumoGeral; estado: EstadoB
     const salva = vaga.status === 'salva';
     return (
       <>
-        <Botao tamanho="p" variante="suave" iconeNoFim={ExternalLink} onClick={() => void acoes.abrir(vaga.id)}>
-          Abrir vaga
-        </Botao>
+        {comoAbrirAVaga(vaga) === 'direto' ? (
+          <Botao tamanho="p" variante="suave" iconeNoFim={ExternalLink} onClick={() => void acoes.abrir(vaga.id)}>
+            Abrir vaga
+          </Botao>
+        ) : (
+          // Vaga colada sem link, ou com link que precisa ser conferido: isso acontece no detalhe.
+          <LinkBotao tamanho="p" variante="suave" href={enderecoDe('vagas', vaga.id)}>
+            Ver detalhes
+          </LinkBotao>
+        )}
         <Botao
           tamanho="p"
           icone={Bookmark}
@@ -513,6 +607,7 @@ export function Inicio() {
         {estado && <AndamentoDaBusca estado={estado} />}
         <Indicadores resumo={dados} limiteAlerta={configuracoes.limiteAlerta} />
         <ProximosPassos resumo={dados} />
+        <FontesNovas resumo={dados} />
 
         <div className="grid gap-7 @3xl:grid-cols-[minmax(0,1fr)_17.5rem]">
           <Recomendadas resumo={dados} estado={estado} />

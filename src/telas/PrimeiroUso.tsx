@@ -21,7 +21,15 @@ import { useAvisar } from '../nucleo/avisos.tsx';
 import { useTelaPronta } from '../nucleo/prontidao.tsx';
 import { navegar } from '../nucleo/rotas.ts';
 import { useConsulta } from '../nucleo/useConsulta.ts';
-import { fraseDasCompetenciasMantidas, LIMITES_DO_PERFIL, LISTA_DE_PLATAFORMAS, plural, SOBRE_A_SENHA } from '../textos.ts';
+import {
+  fraseDasCompetenciasMantidas,
+  LIMITES_DO_PERFIL,
+  listar,
+  LISTA_DE_PLATAFORMAS,
+  PLATAFORMAS,
+  plural,
+  SOBRE_A_SENHA,
+} from '../textos.ts';
 
 type Passo = 1 | 2 | 3;
 
@@ -265,6 +273,7 @@ export function PrimeiroUso({ configuracoes, aoConcluir, temSenha, aoCriarSenha 
   const devolverFocoAoConvite = useRef(false);
 
   const cargos = cargosEscolhidos ?? perfil.dados?.cargos ?? [];
+  const plataformas = (perfil.dados ?? PERFIL_INICIAL).plataformas;
   const curriculoAtual = curriculo.dados ?? null;
   const podeAvancarDosCargos = cargos.length > 0 || cargoDigitado.trim() !== '';
 
@@ -439,17 +448,29 @@ export function PrimeiroUso({ configuracoes, aoConcluir, temSenha, aoCriarSenha 
     );
   } else if (passo === 2) {
     conteudo = (
-      <CampoDeEtiquetas
-        rotulo="Cargos desejados"
-        ajuda={`Escreva como costuma aparecer nos anúncios. Dois ou três cargos parecidos trazem mais vagas (até ${LIMITES_DO_PERFIL.cargos}).`}
-        exemplo="Ex.: Analista de Dados"
-        valores={cargos}
-        aoMudar={setCargosEscolhidos}
-        rascunho={cargoDigitado}
-        aoMudarRascunho={setCargoDigitado}
-        maximo={LIMITES_DO_PERFIL.cargos}
-        autoFocus
-      />
+      <div className="space-y-4">
+        <CampoDeEtiquetas
+          rotulo="Cargos desejados"
+          ajuda={`Escreva como costuma aparecer nos anúncios. Dois ou três cargos parecidos trazem mais vagas (até ${LIMITES_DO_PERFIL.cargos}).`}
+          exemplo="Ex.: Analista de Dados"
+          valores={cargos}
+          aoMudar={setCargosEscolhidos}
+          rascunho={cargoDigitado}
+          aoMudarRascunho={setCargoDigitado}
+          maximo={LIMITES_DO_PERFIL.cargos}
+          autoFocus
+        />
+        {plataformas.length > 0 && (
+          <p className="flex items-start gap-2 text-xs text-texto-suave">
+            <LockKeyhole size={14} className="mt-px shrink-0 text-destaque" aria-hidden="true" />
+            <span>
+              <span className="font-semibold text-texto">Só estes cargos saem do seu computador.</span> O app os pesquisa em:{' '}
+              {listar(plataformas.map((plataforma) => PLATAFORMAS[plataforma].nome))}. Depois, em Vagas em Vista, você pode
+              desligar qualquer um desses sites.
+            </span>
+          </p>
+        )}
+      </div>
     );
     rodape = (
       <>

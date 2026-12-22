@@ -33,7 +33,28 @@ export interface OpcoesClienteHttp {
   fetchImpl?: typeof fetch;
 }
 
+export interface RespostaHttp {
+  status: number;
+  texto: string;
+  /** Cabeçalho da resposta, sem diferenciar maiúsculas; `null` quando não veio. */
+  cabecalho(nome: string): string | null;
+}
+
+export interface OpcoesDeEnvio {
+  cabecalhos?: Record<string, string>;
+  /**
+   * Respostas fora da faixa 2xx que quem chama sabe tratar e quer receber, em vez de um erro.
+   * 403 e 429 nunca entram: são o site pedindo para parar.
+   */
+  statusAceitos?: number[];
+}
+
 export interface ClienteHttp {
+  /**
+   * Envia um corpo JSON (POST) e devolve a resposta com status e cabeçalhos. Só para consultas,
+   * que podem ser repetidas sem efeito: vale a mesma regra de novas tentativas do GET.
+   */
+  enviarJson(url: string, corpo: unknown, opcoes?: OpcoesDeEnvio): Promise<RespostaHttp>;
   obterTexto(url: string, cabecalhos?: Record<string, string>): Promise<string>;
   obterJson<T = unknown>(url: string, cabecalhos?: Record<string, string>): Promise<T>;
 }
@@ -73,10 +94,18 @@ export function criarClienteHttp(opcoes: OpcoesClienteHttp = {}): ClienteHttp {
     return execucao;
   }
 
-  async function requisitar(url: string, cabecalhos: Record<string, string>): Promise<string> {
+  interface Pedido {
+    cabecalhos: Record<string, string>;
+    /** Corpo já em texto; presente, o pedido vai por POST. */
+    corpo?: string;
+    statusAceitos?: number[];
+  }
+
+  async function requisitar(url: string, { cabecalhos, corpo, statusAceitos = [] }: Pedido): Promise<RespostaHttp> {
     let resposta: Response;
     try {
       resposta = await fetchImpl(url, {
+        ...(corpo === undefined ? {} : { method: 'POST', body: corpo }),
         headers: { 'User-Agent': userAgent, 'Accept-Language': 'pt-BR,pt;q=0.9', ...cabecalhos },
         signal: AbortSignal.timeout(tempoLimiteMs),
         redirect: 'follow',
@@ -91,12 +120,13 @@ export function criarClienteHttp(opcoes: OpcoesClienteHttp = {}): ClienteHttp {
     if (resposta.status === 429) {
       throw new ErroColeta('limite', `Limite de requisições atingido (429) em ${url}`, url, 429);
     }
-    if (!resposta.ok) {
+    if (!resposta.ok && !statusAceitos.includes(resposta.status)) {
       throw new ErroColeta('http', `Resposta ${resposta.status} em ${url}`, url, resposta.status);
     }
     // A conexão pode cair, ou o tempo limite vencer, no meio do recebimento do conteúdo.
     try {
-      return await resposta.text();
+      const texto = await resposta.text();
+      return { status: resposta.status, texto, cabecalho: (nome) => resposta.headers.get(nome) };
     } catch (causa) {
       const detalhe = causa instanceof Error ? causa.message : String(causa);
       throw new ErroColeta('rede', `Falha ao receber o conteúdo de ${url}: ${detalhe}`, url);
@@ -109,7 +139,7 @@ export function criarClienteHttp(opcoes: OpcoesClienteHttp = {}): ClienteHttp {
     return erro.tipo === 'http' && erro.status !== null && erro.status >= 500;
   }
 
-  async function obterTexto(url: string, cabecalhos: Record<string, string> = {}): Promise<string> {
+  async function pedir(url: string, pedido: Pedido): Promise<RespostaHttp> {
     let host: string;
     try {
       host = new URL(url).host;
@@ -119,7 +149,7 @@ export function criarClienteHttp(opcoes: OpcoesClienteHttp = {}): ClienteHttp {
     let espera = esperaInicialMs;
     for (let tentativa = 0; ; tentativa++) {
       try {
-        return await naFila(host, () => requisitar(url, cabecalhos));
+        return await naFila(host, () => requisitar(url, pedido));
       } catch (erro) {
         const repetir = erro instanceof ErroColeta && valeTentarDeNovo(erro) && tentativa < tentativasExtras;
         if (!repetir) throw erro;
@@ -127,6 +157,18 @@ export function criarClienteHttp(opcoes: OpcoesClienteHttp = {}): ClienteHttp {
         espera *= 2;
       }
     }
+  }
+
+  async function obterTexto(url: string, cabecalhos: Record<string, string> = {}): Promise<string> {
+    return (await pedir(url, { cabecalhos })).texto;
+  }
+
+  function enviarJson(url: string, corpo: unknown, { cabecalhos = {}, statusAceitos }: OpcoesDeEnvio = {}): Promise<RespostaHttp> {
+    return pedir(url, {
+      cabecalhos: { 'Content-Type': 'application/json', Accept: 'application/json', ...cabecalhos },
+      corpo: JSON.stringify(corpo),
+      statusAceitos,
+    });
   }
 
   async function obterJson<T = unknown>(url: string, cabecalhos: Record<string, string> = {}): Promise<T> {
@@ -138,5 +180,5 @@ export function criarClienteHttp(opcoes: OpcoesClienteHttp = {}): ClienteHttp {
     }
   }
 
-  return { obterTexto, obterJson };
+  return { obterTexto, obterJson, enviarJson };
 }

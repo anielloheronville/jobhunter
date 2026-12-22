@@ -37,7 +37,8 @@ test('gupy: monta a URL de busca com termo, página e modalidade', () => {
 });
 
 test('gupy: interpreta a resposta gravada', comGravacoes, () => {
-  const resultado = interpretarBuscaGupy(JSON.parse(fixture('gupy_busca.json')));
+  const gravada = JSON.parse(fixture('gupy_busca.json')) as { data: Array<{ id: number; name: string }> };
+  const resultado = interpretarBuscaGupy(gravada);
   assert.equal(resultado.vagas.length, 12);
   assert.equal(resultado.temMais, true);
   assert.ok(resultado.total !== null && resultado.total > 12);
@@ -56,9 +57,8 @@ test('gupy: interpreta a resposta gravada', comGravacoes, () => {
     assert.doesNotMatch(vaga.descricao ?? '', /&nbsp;|&amp;/);
   }
 
-  const primeira = resultado.vagas[0];
-  assert.equal(primeira.idExterno, '13062762');
-  assert.equal(primeira.titulo, 'Analista de Dados PL');
+  assert.deepEqual(resultado.vagas.map((v) => v.idExterno), gravada.data.map((item) => String(item.id)));
+  assert.equal(resultado.vagas[0].titulo, limparTexto(gravada.data[0].name));
 
   // A resposta foi gravada de uma busca real por "analista de dados": os títulos têm de ter
   // relação com o cargo. Se um dia vierem vagas quaisquer, o endereço deixou de filtrar.
@@ -96,41 +96,62 @@ test('vagas: monta a URL de busca a partir do termo', () => {
   assert.throws(() => montarUrlBuscaVagas({ termo: '  ' }), ErroColeta);
 });
 
+test('vagas: lê todos os campos de um item da lista', () => {
+  // A mesma estrutura da página do site, com dados inventados.
+  const html = `<ul><li class="vaga odd ">
+    <header><div class="informacoes-header">
+      <h2 class="cargo"><a class="link-detalhes-vaga" data-id-vaga="901" title="Analista de Padaria III" id="v901" href="/vagas/v901/analista-de-padaria-iii">
+        <mark>Analista</mark> de Padaria III
+      </a></h2>
+      <span class="emprVaga">
+        Padaria Exemplo
+      </span>
+      <div class="nivelQtdVagas"><span class="nivelVaga"> Sênior </span></div>
+    </div></header>
+    <div class="detalhes"><p>Descrição: Cuidar dos <mark>pães</mark>, de segunda a sexta com um dia de Home office</p></div>
+    <footer>
+      <div class="vaga-local"><i class="bx bx-map"></i>
+        Recife / PE
+        <div class="tooltip-place" role="tooltip"><div class="tooltip-text"><div>A empresa aceita candidaturas de Recife e cidades próximas</div></div></div>
+      </div>
+      <span class="data-publicacao"><i class="bx bx-time-five"></i>07/12/2026</span>
+    </footer>
+  </li></ul>`;
+  assert.deepEqual(interpretarBuscaVagas(html).vagas, [
+    {
+      plataforma: 'vagas',
+      idExterno: '901',
+      url: 'https://www.vagas.com.br/vagas/v901/analista-de-padaria-iii',
+      titulo: 'Analista de Padaria III',
+      empresa: 'Padaria Exemplo',
+      local: 'Recife / PE',
+      // Um dia por semana em casa é híbrido, não remoto.
+      modalidade: 'hibrido',
+      nivel: 'Sênior',
+      publicadaEm: '2026-12-07',
+      prazo: null,
+      salario: null,
+      resumo: 'Descrição: Cuidar dos pães, de segunda a sexta com um dia de Home office',
+      descricao: null,
+    },
+  ]);
+});
+
 test('vagas: interpreta a página de busca gravada', comGravacoes, () => {
-  const resultado = interpretarBuscaVagas(fixture('vagas_busca.html'));
+  const pagina = fixture('vagas_busca.html');
+  const resultado = interpretarBuscaVagas(pagina);
   assert.equal(resultado.vagas.length, 40);
   assert.equal(resultado.temMais, true);
 
-  assert.deepEqual(resultado.vagas[0], {
-    plataforma: 'vagas',
-    idExterno: '2846068',
-    url: 'https://www.vagas.com.br/vagas/v2846068/analista-de-engenharia-de-dados-iii',
-    titulo: 'Analista de Engenharia de Dados III',
-    empresa: 'Orizon',
-    local: 'Rio de Janeiro / RJ',
-    modalidade: null,
-    nivel: 'Sênior',
-    publicadaEm: '2026-12-07',
-    prazo: null,
-    salario: null,
-    resumo: resultado.vagas[0].resumo,
-    descricao: null,
-  });
-  assert.match(resultado.vagas[0].resumo ?? '', /^Descrição: VAGA: ANALISTA DE ENGENHARIA DE DADOS/);
-
   const ids = new Set(resultado.vagas.map((v) => v.idExterno));
-  assert.equal(ids.size, 40, 'há identificadores repetidos');
+  assert.deepEqual([...ids], [...pagina.matchAll(/data-id-vaga="(\d+)"/g)].map((achado) => achado[1]), 'todas as vagas, na ordem da página');
   for (const vaga of resultado.vagas) {
     assert.match(vaga.url, /^https:\/\/www\.vagas\.com\.br\/vagas\/v\d+\//);
     assert.ok(vaga.empresa.length > 0);
     assert.match(vaga.publicadaEm ?? '', /^\d{4}-\d{2}-\d{2}$/, `data não reconhecida em ${vaga.idExterno}`);
     assert.doesNotMatch(vaga.local ?? '', /aceita candidaturas/);
+    assert.ok((vaga.resumo ?? '').length > 0, `sem resumo em ${vaga.idExterno}`);
   }
-
-  // Anúncio real: "Seg. a sexta feira com um dia de Home office" é híbrido, não remoto.
-  const comUmDiaEmCasa = resultado.vagas.find((v) => v.idExterno === '2847029');
-  assert.match(comUmDiaEmCasa?.resumo ?? '', /com um dia de Home office$/);
-  assert.equal(comUmDiaEmCasa?.modalidade, 'hibrido');
 });
 
 test('vagas: "Localização não informada" vira local vazio', () => {
@@ -154,14 +175,11 @@ test('vagas: completa a vaga com a página de detalhe gravada', comGravacoes, ()
   const [resumida] = interpretarBuscaVagas(fixture('vagas_busca.html')).vagas;
   const completa = interpretarDetalheVagas(fixture('vagas_detalhe.html'), resumida);
 
-  assert.equal(completa.idExterno, '2846068');
-  assert.equal(completa.empresa, 'Orizon');
-  assert.equal(completa.local, 'Rio de Janeiro / RJ');
-  assert.equal(completa.publicadaEm, '2026-12-07');
-  assert.equal(completa.prazo, '2027-01-06');
+  for (const campo of ['idExterno', 'empresa', 'local', 'publicadaEm'] as const) assert.equal(completa[campo], resumida[campo], campo);
+  assert.ok((completa.prazo ?? '') > (completa.publicadaEm ?? ''), 'o prazo vem depois da publicação');
   assert.equal(completa.salario, null, '"a combinar" não conta como salário informado');
   assert.ok((completa.descricao ?? '').length > 3000);
-  assert.match(completa.descricao ?? '', /Engenheiro\(a\) de Dados/);
+  assert.doesNotMatch(completa.descricao ?? '', /<\/?[a-z][^>]*>/i);
 });
 
 test('vagas: página de detalhe sem dados estruturados gera erro de formato', comGravacoes, () => {
@@ -266,7 +284,7 @@ test('texto: frase que afirma o trabalho em casa com "não" ou "sem" não é neg
 });
 
 test('texto: parte da semana em casa é híbrido; tecnologia "híbrida" e evento presencial não decidem', () => {
-  assert.equal(inferirModalidade('Local de trabalho: Morumbi - seg. a sexta feira com um dia de home office'), 'hibrido');
+  assert.equal(inferirModalidade('Local de trabalho: Centro - de segunda a sexta com um dia de home office'), 'hibrido');
   assert.equal(inferirModalidade('Trabalho presencial com 2x por semana em home office.'), 'hibrido');
   // A semana inteira em casa é remoto, e nem todo número fala da semana.
   assert.equal(inferirModalidade('5 dias de home office por semana.'), 'remoto');
@@ -278,7 +296,7 @@ test('texto: parte da semana em casa é híbrido; tecnologia "híbrida" e evento
   // "Ambiente híbrido" também é como se descreve o regime.
   assert.equal(inferirModalidade('Trabalhamos em ambiente híbrido: 3 dias presenciais no escritório.'), 'hibrido');
 
-  assert.equal(inferirModalidade('Universidade corporativa (treinamentos presenciais/online para seu desenvolvimento).'), null);
+  assert.equal(inferirModalidade('Escola de padeiros (treinamentos presenciais/online para toda a equipe).'), null);
   assert.equal(inferirModalidade('Reunião presencial 1x na semana. Residir em São Paulo.'), null);
   // A enumeração sai junto com o evento; "atendimento" é tarefa, e continua sem decidir.
   assert.equal(inferirModalidade('Entrevistas presenciais ou remotas.'), null);
@@ -372,7 +390,11 @@ test('vagas: campos em formato inesperado nos dados da página não derrubam a l
   assert.equal(interpretarData(20261207 as never), null);
 
   // Sem descrição em lugar nenhum, a falha é desta página: erro de formato, que o motor sabe tratar.
-  const adaptador = criarAdaptadorVagas({ obterTexto: async () => '<html><body>nada</body></html>', obterJson: async () => ({}) as never });
+  const adaptador = criarAdaptadorVagas({
+    obterTexto: async () => '<html><body>nada</body></html>',
+    obterJson: async () => ({}) as never,
+    enviarJson: async () => ({ status: 200, texto: '', cabecalho: () => null }),
+  });
   await assert.rejects(adaptador.detalhar(vaga), (erro) => erro instanceof ErroColeta && erro.tipo === 'formato');
 });
 
@@ -474,15 +496,15 @@ test('texto: separa frases e itens colados sem quebrar siglas', () => {
   assert.equal(separarItensColados('Uma frase; com ponto e vírgula normal.'), 'Uma frase; com ponto e vírgula normal.');
 });
 
-test('texto: item que já traz marcador não ganha outro, e o título da lista fica na linha dele', comGravacoes, () => {
+test('texto: item que já traz marcador não ganha outro, e o título da lista fica na linha dele', () => {
   assert.equal(
-    separarItensColados('Você vai ter:- Vale Refeição (R$ 850,00);- Auxílio Creche;- Vale Transporte'),
-    'Você vai ter:\n• Vale Refeição (R$ 850,00)\n• Auxílio Creche\n• Vale Transporte',
+    separarItensColados('Você vai ter:- Vale Refeição (R$ 30,00);- Auxílio Creche;- Vale Transporte'),
+    'Você vai ter:\n• Vale Refeição (R$ 30,00)\n• Auxílio Creche\n• Vale Transporte',
   );
   // Com espaço depois do ponto e vírgula, o marcador é o que indica um item novo.
   assert.equal(
-    separarItensColados('Benefícios:- Vale Refeição;- Auxílio Creche; - Auxílio Educação;- Vale Transporte'),
-    'Benefícios:\n• Vale Refeição\n• Auxílio Creche\n• Auxílio Educação\n• Vale Transporte',
+    separarItensColados('Benefícios:- Pão quente;- Auxílio Creche; - Curso de confeitaria;- Vale Transporte'),
+    'Benefícios:\n• Pão quente\n• Auxílio Creche\n• Curso de confeitaria\n• Vale Transporte',
   );
   assert.equal(separarItensColados('- Vale Transporte; - Plano de Saúde; - Gympass'), '• Vale Transporte\n• Plano de Saúde\n• Gympass');
   // Hífen que não é marcador, e dois-pontos que não são título de lista.
@@ -490,14 +512,17 @@ test('texto: item que já traz marcador não ganha outro, e o título da lista f
   assert.equal(separarItensColados('Seg-Sex: 08-18;Sábado: 08-12'), '• Seg-Sex: 08-18\n• Sábado: 08-12');
   assert.equal(separarItensColados('Idiomas: inglês;espanhol'), '• Idiomas: inglês\n• espanhol');
 
-  // Anúncio real, que separa os itens com ";- " e cola o título ao primeiro.
-  const { vagas } = interpretarBuscaGupy(JSON.parse(fixture('gupy_busca.json')));
-  const linhas = (vagas.find((v) => v.idExterno === '13044487')?.descricao ?? '').split('\n');
-  assert.ok(linhas.includes('Precisamos que você tenha:'));
-  assert.ok(linhas.includes('Porque você vai adorar trabalhar com a gente:'));
-  assert.ok(linhas.includes('• Vale Refeição/Alimentação (R$ 850,00)'));
-  assert.ok(linhas.includes('• Auxílio Creche'));
-  assert.ok(linhas.includes('• Auxílio Educação'));
+});
+
+test('gupy: nas descrições gravadas, cada item da lista fica em uma linha, com um marcador só', comGravacoes, () => {
+  const gravada = JSON.parse(fixture('gupy_busca.json')) as { data: Array<{ id: number; description: string }> };
+  const { vagas } = interpretarBuscaGupy(gravada);
+  // Um dos anúncios separa os itens com ";- " e cola o título ao primeiro.
+  const colado = gravada.data.find((item) => /:\s*- [^;]+;\s*- /.test(item.description));
+  assert.ok(colado, 'a gravação não tem mais um anúncio com itens colados');
+  const linhas = (vagas.find((v) => v.idExterno === String(colado.id))?.descricao ?? '').split('\n');
+  assert.ok(linhas.some((linha, indice) => linha.endsWith(':') && linhas[indice + 1]?.startsWith('• ')), 'o título fica na linha dele');
+  assert.ok(!linhas.some((linha) => /;\s*- /.test(linha)), 'sobraram itens colados');
   for (const vaga of vagas) {
     const comDoisMarcadores = (vaga.descricao ?? '').split('\n').filter((linha) => /^• [-–—•·*]\s/.test(linha));
     assert.deepEqual(comDoisMarcadores, [], `item com dois marcadores em ${vaga.idExterno}`);
@@ -512,6 +537,7 @@ test('vagas: cargo sem letras nem números fica sem resultados, sem consultar o 
       return '';
     },
     obterJson: async <T>() => ({}) as T,
+    enviarJson: async () => ({ status: 200, texto: '', cabecalho: () => null }),
   };
   const resultado = await criarAdaptadorVagas(http).buscar({ termo: '---' });
   assert.deepEqual(resultado, { vagas: [], total: 0, temMais: false });
