@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "description": "Busca automática de vagas de emprego com alertas de compatibilidade (Windows).",
+  "author": "Aniello Heronville",
+  "license": "MIT",
   "type": "module",
   "main": "dist-electron/main.cjs",
   "engines": {

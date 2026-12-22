@@ -2,6 +2,7 @@
 # O identificador e o nome são provisórios, até o nome do app ser confirmado.
 appId: app.jobhunter.desktop
 productName: JobHunter
+copyright: Copyright (c) 2026 Aniello Heronville
 
 directories:
   output: release
