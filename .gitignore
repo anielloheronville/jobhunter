@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-electron/
+release/
+*.log
+.env
+
+# Cópias de páginas e respostas dos sites de vagas, usadas nos testes dos conectores.
+# São conteúdo de terceiros e ficam só na máquina de quem desenvolve; os currículos de
+# exemplo são fictícios e acompanham o repositório.
+testes/fixtures/*
+!testes/fixtures/curriculo_exemplo.pdf
+!testes/fixtures/curriculo_exemplo.docx
+
+# Documentos internos de planejamento.
+plano_de_desenvolvimento_*.md

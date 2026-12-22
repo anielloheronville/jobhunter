@@ -1,0 +1,137 @@
+# JobHunter
+
+[Português](README.md) · **English**
+
+A free Windows app that looks for jobs on your behalf, compares each one with your résumé and alerts you when a good match shows up.
+
+Built for people looking for a new job in Brazil: you load your résumé, say which roles you are after, and JobHunter keeps searching on its own in the background. For every job it shows a match percentage and what your résumé is missing.
+
+The app's interface is in Brazilian Portuguese, and it searches Brazilian job platforms.
+
+> **Status:** in development. The first public version is still being prepared; once it is out, the installer will be on the [Releases](https://github.com/anielloheronville/jobhunter/releases) page.
+
+## What it does
+
+- **Reads your résumé** in PDF or Word (.docx) and identifies your skills. You can correct and complete the list.
+- **Searches Gupy and Vagas.com** for up to five roles, as often as you choose (every hour, every 3 or 6 hours, once a day, or only when you ask).
+- **Shows a 0 to 100% match** for every job, with the parts of the score in plain view: skills, role and required words.
+- **Points out the gaps:** what that job asks for and your résumé lacks, and also what the jobs for your target role ask for most.
+- **Suggests where to study:** for each missing skill, shortcuts to course searches on Google, YouTube, Coursera and Udemy.
+- **Alert center:** a new job that reaches the match threshold you set (80% by default) and contains all of your required words becomes an alert, with a Windows notification.
+- **Keeps your search organized:** save, mark as applied, ignore, and filter by status, work model, platform and minimum match.
+- **LinkedIn shortcut:** opens the job search for your role in the browser. The app collects nothing from LinkedIn.
+- **Works in the background:** it lives in the icon next to the clock and can start with Windows. Notifications have quiet hours.
+
+JobHunter does not apply for you. For each job it opens the original page, and you apply there.
+
+## Your data stays with you
+
+- Résumé, jobs and history are kept **only on your computer**. There is no account, sign-up or server.
+- The app **does not send your résumé anywhere** and has no telemetry.
+- What leaves the computer are the **roles you are looking for**, sent as search terms to Gupy and Vagas.com, just like a search made on the site.
+- The course and LinkedIn shortcuts open your browser with the search already filled in: only when you click, the skill name goes to the site you chose (Google, YouTube, Coursera or Udemy) and the role goes to LinkedIn.
+- The match is computed by fixed rules, inside the app, from a skills dictionary. No AI and no external service are involved in the score.
+
+## How to install
+
+1. Download the installer (`JobHunter-Setup-<version>.exe`) from the [Releases](https://github.com/anielloheronville/jobhunter/releases) page.
+2. Open the file. Installation takes one click and does not ask for an administrator password.
+3. Follow the three first-run steps: résumé, roles and search frequency.
+
+**Requirements:** Windows 10 or 11, 64-bit.
+
+**About the Windows warning.** The installer is not digitally signed yet, so Windows may show the "Windows protected your PC" screen. To continue, click **More info** and then **Run anyway**. Download the installer only from this repository's Releases page.
+
+**To update,** download the new version and install it over the current one. Your data is kept.
+
+**To quit,** right-click the JobHunter icon next to the clock and choose **Sair** (Quit). Closing the window only hides the app, so searches keep running.
+
+## Responsible use of the platforms
+
+JobHunter is an independent project. **It is not affiliated with Gupy, Vagas.com or LinkedIn.**
+
+It reads only public job pages, at a low pace: one request at a time per site, a few seconds apart, few pages per search, and its own identification on every request. If a platform refuses the requests, the app stops querying it for 24 hours.
+
+## Known limitations
+
+- A résumé scanned as an image (a PDF with no text) cannot be read. In that case, enter your skills by hand on the Meu Currículo (My Résumé) screen.
+- The match depends on the app's skills dictionary. Very specific terms may not be recognized; you can add them to your résumé inside the app.
+- When a site changes its page format, searching on that platform may stop until a new version is released.
+- Vagas.com may refuse requests when it gets many in a short time (it happened during testing). When that happens, the app pauses that platform for 24 hours, and its jobs whose description has not been read yet keep a preliminary analysis until then.
+
+## Stack
+
+- **App:** Electron 45 · strict TypeScript
+- **Interface:** React 19 · Vite 8 · Tailwind CSS 4 (light and dark themes)
+- **Database:** local SQLite through Node's own `node:sqlite` module (no native module to compile)
+- **Résumé:** `pdfjs-dist` (PDF) and `mammoth` (.docx), read inside the sandboxed interface
+- **Collection:** `fetch` with a per-site queue, delays and automatic suspension · `node-html-parser`
+- **Tests:** `node --test`, with Node running TypeScript directly
+- **Installer:** `electron-builder` (NSIS, one click, no administrator rights)
+
+## Local development
+
+**Prerequisite:** Node.js 24 or newer.
+
+```bash
+npm install
+npm run dev        # opens the app with live reload of the interface
+```
+
+## Commands
+
+```bash
+npm run dev        # development mode
+npm start          # builds and opens the app as in the final version
+npm test           # tests
+npm run typecheck  # type checking
+npm run build      # builds the interface (dist/) and the main process (dist-electron/)
+npm run dist       # generates the installer in release/
+npm run fase0      # checks the connectors against the real sites (makes real requests)
+```
+
+`npm run fase0 -- "analista de dados"` validates collection for the given role. Use it sparingly.
+
+## Tests
+
+```bash
+npm test && npm run typecheck
+```
+
+The tests cover the engine (search, alerts, scheduling, collection rules), the match and gap calculations, deduplication and the connectors. No test touches the network.
+
+The connector tests use recorded responses from the sites. Those recordings are copies of third-party content and are not part of the repository; without them, those tests are skipped and the others run normally. To check the connectors against the real sites, use `npm run fase0`.
+
+## Structure
+
+The code, comments and identifiers are written in Portuguese.
+
+```
+jobhunter/
+├── core/                 # the app's engine, independent of Electron
+│   ├── adapters/         # platform connectors (Gupy, Vagas.com)
+│   ├── coleta/           # network client with limits, link validation, text cleanup
+│   ├── database/         # local SQLite: schema, repository, deduplication
+│   ├── match/            # dictionary, match score, description sections, gaps
+│   ├── servicos/         # search scheduling
+│   └── motor.ts          # the operations the interface calls
+├── electron/             # main process: window, tray icon, notifications, bridge
+├── src/                  # React interface (screens, components, résumé reading)
+├── dados/                # skills dictionary (competencias.json)
+├── testes/               # tests (recorded responses from the sites stay out of the repository)
+└── scripts/              # build, development mode and validations
+```
+
+## Contributing
+
+- **Skills dictionary.** Is a skill missing, or a way of writing it? Edit `dados/competencias.json` and check it with `node scripts/validar-dicionario.mjs`.
+- **Usage reports.** A match that looked wrong or a job that was read oddly is valuable information. Open an [issue](https://github.com/anielloheronville/jobhunter/issues) describing the role and what you expected, without personal data or your résumé.
+- **Connectors.** Fixes when a platform changes its page format.
+
+## Security
+
+Found a security issue? Report it privately, as described in the [security policy](SECURITY.md). Download the installer only from this repository's Releases page.
+
+## License
+
+[MIT](LICENSE). You may use, copy and modify the code, keeping the copyright notice. The app is provided as is, without warranty.

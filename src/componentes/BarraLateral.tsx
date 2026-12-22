@@ -1,0 +1,221 @@
+// Barra lateral fixa: marca, navegação entre as telas e, no rodapé, o estado das buscas.
+
+import {
+  Bell,
+  Briefcase,
+  ChartColumn,
+  Clock,
+  FileText,
+  Hand,
+  House,
+  LoaderCircle,
+  Radar,
+  RefreshCw,
+  Settings,
+  Target,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import type { Rota } from '../../core/dominio.ts';
+import { useDadosDoApp } from '../nucleo/dadosDoApp.tsx';
+import { enderecoDe } from '../nucleo/rotas.ts';
+import { useAgora } from '../nucleo/useAgora.ts';
+import { motivoDaBuscaSemConsulta, tempoAte, tempoRelativoEmFrase } from '../textos.ts';
+import { Botao } from './Botao.tsx';
+
+interface ItemDeNavegacao {
+  rota: Rota;
+  rotulo: string;
+  icone: LucideIcon;
+}
+
+const ACOMPANHAR: ItemDeNavegacao[] = [
+  { rota: 'inicio', rotulo: 'Início', icone: House },
+  { rota: 'alertas', rotulo: 'Alertas', icone: Bell },
+  { rota: 'vagas', rotulo: 'Vagas', icone: Briefcase },
+  { rota: 'gaps', rotulo: 'Análise de Gaps', icone: ChartColumn },
+];
+
+const MEU_PERFIL: ItemDeNavegacao[] = [
+  { rota: 'curriculo', rotulo: 'Meu Currículo', icone: FileText },
+  { rota: 'perfil', rotulo: 'Vagas em Vista', icone: Target },
+];
+
+const AJUSTES: ItemDeNavegacao[] = [{ rota: 'configuracoes', rotulo: 'Configurações', icone: Settings }];
+
+/** Marca do app: usada na barra lateral e no assistente de primeiro uso. */
+export function Marca({ tamanho = 'm' }: { tamanho?: 'm' | 'g' }) {
+  const grande = tamanho === 'g';
+  return (
+    <span className="inline-flex items-center gap-2.5 select-none">
+      <span
+        className={`inline-flex items-center justify-center bg-destaque text-sobre-destaque ${
+          grande ? 'size-11 rounded-xl' : 'size-8 rounded-lg'
+        }`}
+      >
+        <Radar size={grande ? 24 : 18} aria-hidden="true" />
+      </span>
+      <span className={`font-titulo font-semibold tracking-tight text-texto ${grande ? 'text-2xl' : 'text-base'}`}>
+        JobHunter
+      </span>
+    </span>
+  );
+}
+
+function LinkDeNavegacao({ item, ativo, contador = 0 }: { item: ItemDeNavegacao; ativo: boolean; contador?: number }) {
+  const Icone = item.icone;
+  return (
+    <li>
+      <a
+        href={enderecoDe(item.rota)}
+        aria-current={ativo ? 'page' : undefined}
+        className={`group flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium transition-colors duration-150 select-none ${
+          ativo
+            ? 'bg-superficie text-texto shadow-xs ring-1 ring-borda'
+            : 'text-texto-suave hover:bg-realce-forte/60 hover:text-texto'
+        }`}
+      >
+        <Icone
+          size={17}
+          aria-hidden="true"
+          className={`shrink-0 ${ativo ? 'text-destaque' : 'text-texto-apagado group-hover:text-texto-suave'}`}
+        />
+        <span className="min-w-0 flex-1 truncate">{item.rotulo}</span>
+        {contador > 0 && (
+          <>
+            <span
+              aria-hidden="true"
+              className="min-w-5 rounded-full bg-destaque px-1.5 text-center text-[11px] leading-5 font-semibold text-sobre-destaque tabular-nums"
+            >
+              {contador > 99 ? '99+' : contador}
+            </span>
+            <span className="sr-only">, {contador === 1 ? '1 não lido' : `${contador} não lidos`}</span>
+          </>
+        )}
+      </a>
+    </li>
+  );
+}
+
+function GrupoDeNavegacao({
+  titulo,
+  itens,
+  rotaAtual,
+  naoLidos,
+}: {
+  titulo?: string;
+  itens: ItemDeNavegacao[];
+  rotaAtual: Rota;
+  naoLidos: number;
+}) {
+  return (
+    <div>
+      {titulo && (
+        <p className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-wider text-texto-apagado uppercase">{titulo}</p>
+      )}
+      <ul className="space-y-0.5">
+        {itens.map((item) => (
+          <LinkDeNavegacao
+            key={item.rota}
+            item={item}
+            ativo={item.rota === rotaAtual}
+            contador={item.rota === 'alertas' ? naoLidos : 0}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Rodapé da barra: o que o app está fazendo agora e o botão para buscar na hora. */
+function EstadoDaBusca() {
+  const { busca, configuracoes, iniciarBusca, iniciandoBusca } = useDadosDoApp();
+  const agora = useAgora();
+  const estado = busca.dados;
+  const emAndamento = estado?.emAndamento ?? false;
+
+  let Icone: LucideIcon = Clock;
+  let titulo = 'Buscas automáticas';
+  let detalhe = 'Carregando…';
+
+  if (emAndamento) {
+    Icone = LoaderCircle;
+    titulo = 'Buscando vagas…';
+    detalhe = estado?.etapa ?? 'Isso pode levar alguns minutos.';
+  } else if (estado) {
+    const { ultima } = estado;
+    if (!ultima) {
+      detalhe = 'Nenhuma busca feita ainda';
+    } else if (ultima.resultado === 'sem-conexao' || ultima.resultado === 'sem-resposta' || ultima.resultado === 'sem-plataforma') {
+      // A tentativa não consultou nenhuma plataforma: não é mostrada como busca feita.
+      const motivo = motivoDaBuscaSemConsulta(estado) ?? 'nada consultado';
+      detalhe = `Última tentativa ${tempoRelativoEmFrase(ultima.fim, agora)}: ${motivo}`;
+    } else {
+      detalhe = `Última busca ${tempoRelativoEmFrase(ultima.fim, agora)}`;
+    }
+    if (estado.proximaEm) {
+      titulo = `Próxima busca ${tempoAte(estado.proximaEm, agora)}`;
+    } else if (configuracoes.frequencia === 'manual') {
+      Icone = Hand;
+      titulo = 'Busca manual';
+    } else {
+      // Sem cargos definidos o app não agenda buscas, mesmo com a frequência automática.
+      titulo = 'Buscas em espera';
+      detalhe = 'Defina os cargos que você procura';
+    }
+  } else if (busca.erro) {
+    detalhe = 'Estado indisponível';
+  }
+
+  return (
+    <div className="rounded-xl border border-borda bg-superficie p-3">
+      <div className="flex items-start gap-2.5">
+        <Icone
+          size={16}
+          aria-hidden="true"
+          className={`mt-0.5 shrink-0 ${emAndamento ? 'animate-spin text-destaque' : 'text-texto-apagado'}`}
+        />
+        <div className="min-w-0 flex-1">
+          <p className="text-xs leading-5 font-semibold text-balance text-texto">{titulo}</p>
+          {/* Só a etapa da busca é anunciada; a contagem de minutos mudaria a todo instante. */}
+          <p className="text-xs break-words text-texto-suave" aria-live={emAndamento ? 'polite' : 'off'}>
+            {detalhe}
+          </p>
+        </div>
+      </div>
+      <Botao
+        variante="primario"
+        tamanho="p"
+        icone={RefreshCw}
+        className="mt-3 w-full"
+        carregando={iniciandoBusca}
+        disabled={emAndamento}
+        onClick={iniciarBusca}
+      >
+        {emAndamento ? 'Buscando…' : 'Buscar agora'}
+      </Botao>
+    </div>
+  );
+}
+
+export function BarraLateral({ rotaAtual }: { rotaAtual: Rota }) {
+  const { resumo } = useDadosDoApp();
+  const naoLidos = resumo.dados?.alertasNaoLidos ?? 0;
+
+  return (
+    <aside className="flex w-58 shrink-0 flex-col border-r border-borda bg-lateral">
+      <div className="flex h-16 shrink-0 items-center px-4">
+        <Marca />
+      </div>
+
+      <nav aria-label="Telas do app" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-2">
+        <GrupoDeNavegacao itens={ACOMPANHAR} rotaAtual={rotaAtual} naoLidos={naoLidos} />
+        <GrupoDeNavegacao titulo="Meu perfil" itens={MEU_PERFIL} rotaAtual={rotaAtual} naoLidos={naoLidos} />
+        <GrupoDeNavegacao titulo="Ajustes" itens={AJUSTES} rotaAtual={rotaAtual} naoLidos={naoLidos} />
+      </nav>
+
+      <div className="shrink-0 p-3">
+        <EstadoDaBusca />
+      </div>
+    </aside>
+  );
+}

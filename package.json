@@ -1,0 +1,42 @@
+{
+  "name": "jobhunter-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Busca automática de vagas de emprego com alertas de compatibilidade (Windows).",
+  "type": "module",
+  "main": "dist-electron/main.cjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build && node scripts/build-electron.mjs",
+    "start": "npm run build && electron .",
+    "dist": "vite build && node scripts/build-electron.mjs --distribuicao && electron-builder --win",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"testes/*.test.ts\"",
+    "fase0": "node scripts/fase0.ts"
+  },
+  "dependencies": {
+    "entities": "^9.0.0",
+    "lucide-react": "^1.95.0",
+    "mammoth": "^1.13.1",
+    "node-html-parser": "^9.0.22",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

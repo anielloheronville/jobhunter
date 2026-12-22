@@ -1,0 +1,34 @@
+# Geração do instalador para Windows.
+# O identificador e o nome são provisórios, até o nome do app ser confirmado.
+appId: app.jobhunter.desktop
+productName: JobHunter
+
+directories:
+  output: release
+
+# A interface e o processo principal já vão empacotados com suas dependências,
+# então node_modules não entra no instalador.
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+  - recursos/icone.png
+  - '!**/*.map'
+  - '!node_modules/**'
+
+win:
+  icon: recursos/icone.png
+  target:
+    - target: nsis
+      arch: [x64]
+
+# Instalação em um clique, sem pedir permissão de administrador.
+nsis:
+  # Sem espaços: o GitHub troca espaços por pontos no nome dos arquivos de uma release, e o nome
+  # deixaria de ser o que o README informa.
+  artifactName: JobHunter-Setup-${version}.${ext}
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: JobHunter

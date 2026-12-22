@@ -1,0 +1,205 @@
+@import 'tailwindcss';
+
+/*
+ * Tokens de design do JobHunter.
+ *
+ * A paleta padrão do Tailwind é desligada de propósito: os componentes só podem usar as
+ * cores semânticas abaixo (bg-superficie, text-texto-suave, border-borda…), que mudam
+ * sozinhas entre o tema claro e o escuro.
+ */
+@theme static {
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-titulo: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+
+  --color-*: initial;
+
+  /* Planos de fundo, do mais recuado ao mais próximo. */
+  --color-lateral: #f1f5f9;
+  --color-fundo: #f8fafc;
+  --color-superficie: #ffffff;
+  --color-elevada: #ffffff;
+  --color-realce: #f1f5f9;
+  --color-realce-forte: #e2e8f0;
+
+  --color-borda: #e2e8f0;
+  --color-borda-forte: #cbd5e1;
+  /*
+   * Contorno de campos de texto, seletores e da barra de rolagem: é o que mostra onde o campo
+   * está, então mantém contraste de 3:1 ou mais com o fundo (3,5:1 sobre a superfície).
+   * Divisórias e cartões continuam com as duas bordas acima.
+   */
+  --color-borda-controle: #7b8aa0;
+
+  --color-texto: #0f172a;
+  --color-texto-suave: #475569;
+  /* Um pouco mais escuro que o slate-500, para manter contraste de 4,5:1 também sobre os fundos de realce. */
+  --color-texto-apagado: #5b6b82;
+
+  --color-destaque: #0f766e;
+  --color-destaque-forte: #115e59;
+  --color-destaque-suave: #f0fdfa;
+  --color-destaque-borda: #99f6e4;
+  --color-sobre-destaque: #ffffff;
+
+  --color-sucesso: #15803d;
+  --color-sucesso-suave: #f0fdf4;
+  --color-sucesso-borda: #bbf7d0;
+
+  --color-atencao: #b45309;
+  --color-atencao-suave: #fffbeb;
+  --color-atencao-borda: #fde68a;
+
+  --color-perigo: #b91c1c;
+  --color-perigo-suave: #fef2f2;
+  --color-perigo-borda: #fecaca;
+
+  --shadow-flutuante: 0 16px 40px -16px rgb(15 23 42 / 0.28), 0 4px 12px -4px rgb(15 23 42 / 0.12);
+
+  --animate-surgir: surgir 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-correr: correr 1.6s ease-in-out infinite;
+
+  @keyframes surgir {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes correr {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(350%);
+    }
+  }
+}
+
+:root {
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-lateral: #0b1222;
+    --color-fundo: #0f172a;
+    --color-superficie: #172033;
+    --color-elevada: #1e293b;
+    --color-realce: #1f2a40;
+    --color-realce-forte: #2b3a55;
+
+    --color-borda: #25324a;
+    --color-borda-forte: #3a4a66;
+    /* 3,4:1 sobre a superfície. */
+    --color-borda-controle: #64748b;
+
+    --color-texto: #f1f5f9;
+    --color-texto-suave: #cbd5e1;
+    --color-texto-apagado: #94a3b8;
+
+    --color-destaque: #2dd4bf;
+    --color-destaque-forte: #5eead4;
+    --color-destaque-suave: #12343c;
+    --color-destaque-borda: #1d5a5c;
+    --color-sobre-destaque: #042f2e;
+
+    --color-sucesso: #4ade80;
+    --color-sucesso-suave: #16352f;
+    --color-sucesso-borda: #1f5a3c;
+
+    --color-atencao: #fbbf24;
+    --color-atencao-suave: #3a2f1c;
+    --color-atencao-borda: #6b5218;
+
+    --color-perigo: #f87171;
+    --color-perigo-suave: #3b1f29;
+    --color-perigo-borda: #7a2e36;
+
+    --shadow-flutuante: 0 16px 40px -12px rgb(0 0 0 / 0.6), 0 4px 12px -4px rgb(0 0 0 / 0.4);
+  }
+}
+
+@layer base {
+  /* Toda borda sem cor explícita usa o token de borda. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-borda);
+  }
+
+  html,
+  body,
+  #raiz {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background-color: var(--color-fundo);
+    color: var(--color-texto);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Foco visível e igual em tudo o que é interativo. */
+  :focus-visible {
+    outline: 2px solid var(--color-destaque);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--color-destaque) 28%, transparent);
+  }
+
+  button,
+  a,
+  select,
+  summary,
+  label[for],
+  input[type='range'],
+  input[type='checkbox'],
+  input[type='radio'] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled {
+    cursor: not-allowed;
+  }
+
+  ::placeholder {
+    color: var(--color-texto-apagado);
+    opacity: 1;
+  }
+
+  /* Barras de rolagem finas, no estilo dos apps do Windows 11. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-borda-controle) transparent;
+  }
+
+  input[type='range'] {
+    accent-color: var(--color-destaque);
+  }
+}
+
+/* Quem pede menos movimento ao sistema não recebe animações nem transições. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
