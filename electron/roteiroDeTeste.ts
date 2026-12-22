@@ -6,19 +6,32 @@
 //
 // Passos disponíveis:
 //   { "ir": "#/alertas" }                       muda de tela
-//   { "esperar": "expressão JS", "limite": ms } espera a expressão (ou a promessa) ficar verdadeira
+//   { "esperar": "expressão JS", "limite": ms } espera a expressão (ou a promessa) ficar verdadeira;
+//                                               aceita "rotulo" (ver abaixo)
 //   { "clicar": "seletor CSS" }
 //   { "clicarTexto": "Buscar agora" }           clica no botão, link ou aba com esse texto
 //   { "preencher": { "seletor": "...", "valor": "..." } }
 //   { "tecla": "Enter" }
 //   { "arquivo": { "seletor": "input[name=curriculo]", "caminho": "C:/.../cv.pdf" } }
-//   { "js": "expressão" }                       avalia e imprime o resultado
+//   { "js": "expressão" }                       avalia e imprime a expressão e o resultado;
+//                                               com "rotulo": "texto", imprime o rótulo no lugar da expressão
 //   { "pausa": ms }
 //   { "tema": "dark" }                          tema do sistema: "light", "dark" ou "system"
 //   { "capturar": "C:/.../tela.png" }
 //   { "tamanho": { "largura": 980, "altura": 620 } }   tamanho da janela
 //
 // Qualquer passo aceita "opcional": true. Se ele falhar, a falha é registrada e o roteiro segue.
+//
+// O que vai para o registro (a saída do app): o texto digitado por "preencher" nunca aparece,
+// porque pode ser a senha do app. Já a expressão de "js" e de "esperar" é impressa inteira, a
+// menos que o passo traga "rotulo": uma expressão que contenha a senha precisa de rótulo. O
+// resultado de "js" é sempre impresso; a expressão não deve devolver a senha.
+//
+// Quando o app reinicia sozinho ("Reiniciar o app", "Esqueci minha senha"), a nova instância
+// herda as variáveis de ambiente. Para ela não repetir o mesmo roteiro desde o início,
+// JOBHUNTER_ROTEIRO é retirada antes do reinício; se JOBHUNTER_ROTEIRO_SEGUINTE apontar para outro
+// arquivo de passos, é ele que a nova instância executa. A saída da nova instância não vai para
+// quem lançou a primeira: use "capturar" para registrar o que ela mostra.
 
 import { app, nativeTheme } from 'electron';
 import type { BrowserWindow } from 'electron';
@@ -26,13 +39,13 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 type Passo = (
   | { ir: string }
-  | { esperar: string; limite?: number }
+  | { esperar: string; limite?: number; rotulo?: string }
   | { clicar: string }
   | { clicarTexto: string }
   | { preencher: { seletor: string; valor: string } }
   | { tecla: string }
   | { arquivo: { seletor: string; caminho: string } }
-  | { js: string }
+  | { js: string; rotulo?: string }
   | { pausa: number }
   | { tema: 'light' | 'dark' | 'system' }
   | { capturar: string }
@@ -40,6 +53,23 @@ type Passo = (
 ) & { opcional?: boolean };
 
 const LIMITE_PADRAO_MS = 30_000;
+
+/** O arquivo de passos pedido para esta instância. Lido uma vez: a variável muda antes de um reinício. */
+const ARQUIVO_DO_ROTEIRO = process.env.JOBHUNTER_ROTEIRO;
+
+/** A expressão de um passo como aparece no registro: o rótulo no lugar dela, quando há um. */
+const nomeDaExpressao = (expressao: string, rotulo?: string): string => rotulo ?? expressao;
+
+/**
+ * O passo como aparece no registro. Ficam de fora o texto digitado, que pode ser a senha do
+ * app, e a expressão que tem rótulo.
+ */
+function descrever(passo: Passo): string {
+  if ('preencher' in passo) return JSON.stringify({ ...passo, preencher: { seletor: passo.preencher.seletor } });
+  if ('js' in passo && passo.rotulo !== undefined) return JSON.stringify({ ...passo, js: undefined });
+  if ('esperar' in passo && passo.rotulo !== undefined) return JSON.stringify({ ...passo, esperar: undefined });
+  return JSON.stringify(passo);
+}
 const esperar = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function executarPasso(janela: BrowserWindow, passo: Passo): Promise<void> {
@@ -51,7 +81,7 @@ async function executarPasso(janela: BrowserWindow, passo: Passo): Promise<void>
   } else if ('esperar' in passo) {
     const limite = Date.now() + (passo.limite ?? LIMITE_PADRAO_MS);
     while (!(await avaliar(`(async () => Boolean(await (${passo.esperar})))()`))) {
-      if (Date.now() > limite) throw new Error(`a condição não ficou verdadeira: ${passo.esperar}`);
+      if (Date.now() > limite) throw new Error(`a condição não ficou verdadeira: ${nomeDaExpressao(passo.esperar, passo.rotulo)}`);
       await esperar(200);
     }
   } else if ('clicar' in passo) {
@@ -78,8 +108,11 @@ async function executarPasso(janela: BrowserWindow, passo: Passo): Promise<void>
     })()`);
     if (!achou) throw new Error(`campo não encontrado: ${passo.preencher.seletor}`);
   } else if ('tecla' in passo) {
+    // Um teclado de verdade manda também o caractere: o Enter chega como "\r", e é esse
+    // evento que faz o formulário ser enviado.
+    const caractere = passo.tecla === 'Enter' ? '\r' : passo.tecla.length === 1 ? passo.tecla : null;
     conteudo.sendInputEvent({ type: 'keyDown', keyCode: passo.tecla });
-    if (passo.tecla.length === 1) conteudo.sendInputEvent({ type: 'char', keyCode: passo.tecla });
+    if (caractere !== null) conteudo.sendInputEvent({ type: 'char', keyCode: caractere });
     conteudo.sendInputEvent({ type: 'keyUp', keyCode: passo.tecla });
   } else if ('arquivo' in passo) {
     // Preenche o campo de arquivo pelo protocolo de depuração, o que dispara os mesmos
@@ -91,7 +124,7 @@ async function executarPasso(janela: BrowserWindow, passo: Passo): Promise<void>
     if (!nodeId) throw new Error(`campo de arquivo não encontrado: ${passo.arquivo.seletor}`);
     await depurador.sendCommand('DOM.setFileInputFiles', { nodeId, files: [passo.arquivo.caminho] });
   } else if ('js' in passo) {
-    console.log(`[roteiro] ${passo.js} =>`, JSON.stringify(await avaliar(passo.js)));
+    console.log(`[roteiro] ${nomeDaExpressao(passo.js, passo.rotulo)} =>`, JSON.stringify(await avaliar(passo.js)));
   } else if ('pausa' in passo) {
     await esperar(passo.pausa);
   } else if ('tema' in passo) {
@@ -124,11 +157,24 @@ export function prepararRoteiroDeTeste(): void {
 
 /** Indica que o app está sendo conduzido por um roteiro de teste. */
 export function emRoteiroDeTeste(): boolean {
-  return !app.isPackaged && Boolean(process.env.JOBHUNTER_ROTEIRO);
+  return !app.isPackaged && Boolean(ARQUIVO_DO_ROTEIRO);
+}
+
+/**
+ * Chamado logo antes de o app reiniciar sozinho. A nova instância herda as variáveis de
+ * ambiente: sem isto ela executaria de novo o mesmo roteiro, desde o primeiro passo (inclusive
+ * os que apagam os dados). Passa a executar o roteiro seguinte, se houver um, ou nenhum.
+ */
+export function prepararReinicioEmRoteiro(): void {
+  if (!emRoteiroDeTeste()) return;
+  const seguinte = process.env.JOBHUNTER_ROTEIRO_SEGUINTE;
+  delete process.env.JOBHUNTER_ROTEIRO_SEGUINTE;
+  if (seguinte) process.env.JOBHUNTER_ROTEIRO = seguinte;
+  else delete process.env.JOBHUNTER_ROTEIRO;
 }
 
 export function executarRoteiroSePedido(janela: BrowserWindow): void {
-  const caminho = process.env.JOBHUNTER_ROTEIRO;
+  const caminho = ARQUIVO_DO_ROTEIRO;
   if (!caminho) return;
 
   janela.webContents.once('did-finish-load', () => {
@@ -138,7 +184,7 @@ export function executarRoteiroSePedido(janela: BrowserWindow): void {
       try {
         const passos = JSON.parse(await readFile(caminho, 'utf8')) as Passo[];
         for (const passo of passos) {
-          atual = JSON.stringify(passo);
+          atual = descrever(passo);
           try {
             await executarPasso(janela, passo);
           } catch (erro) {

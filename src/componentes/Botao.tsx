@@ -1,19 +1,22 @@
 import { LoaderCircle } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from 'react';
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 'react';
 
 export type VarianteDoBotao = 'primario' | 'secundario' | 'suave' | 'fantasma' | 'perigo';
 export type TamanhoDoBotao = 'p' | 'm' | 'g';
 
 const BASE =
-  'inline-flex shrink-0 items-center justify-center rounded-lg font-medium whitespace-nowrap select-none transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex shrink-0 items-center justify-center rounded-lg font-medium whitespace-nowrap select-none transition-colors duration-150 disabled:cursor-not-allowed';
 
+// Desativado, o botão principal troca de cores em vez de ficar translúcido como os outros: no
+// tema escuro, o rótulo escuro sobre o verde apagado ficava difícil de ler.
 const VARIANTES: Record<VarianteDoBotao, string> = {
-  primario: 'bg-destaque text-sobre-destaque enabled:hover:bg-destaque-forte',
-  secundario: 'border border-borda-forte bg-superficie text-texto enabled:hover:bg-realce',
-  suave: 'border border-destaque-borda bg-destaque-suave text-destaque enabled:hover:border-destaque',
-  fantasma: 'text-texto-suave enabled:hover:bg-realce enabled:hover:text-texto',
-  perigo: 'border border-perigo-borda bg-superficie text-perigo enabled:hover:bg-perigo-suave',
+  primario:
+    'bg-destaque text-sobre-destaque enabled:hover:bg-destaque-forte disabled:bg-destaque-inativo disabled:text-sobre-destaque-inativo',
+  secundario: 'border border-borda-forte bg-superficie text-texto enabled:hover:bg-realce disabled:opacity-50',
+  suave: 'border border-destaque-borda bg-destaque-suave text-destaque enabled:hover:border-destaque disabled:opacity-50',
+  fantasma: 'text-texto-suave enabled:hover:bg-realce enabled:hover:text-texto disabled:opacity-50',
+  perigo: 'border border-perigo-borda bg-superficie text-perigo enabled:hover:bg-perigo-suave disabled:opacity-50',
 };
 
 // Links não têm estado "desativado", então o efeito ao passar o mouse vale sempre.
@@ -45,6 +48,7 @@ interface PropriedadesComuns {
 interface PropriedadesDoBotao extends PropriedadesComuns, Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   /** Mostra o indicador de espera e impede novos cliques. */
   carregando?: boolean;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function Botao({

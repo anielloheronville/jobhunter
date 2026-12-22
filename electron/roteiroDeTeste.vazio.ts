@@ -10,4 +10,6 @@ export function emRoteiroDeTeste(): boolean {
   return false;
 }
 
+export function prepararReinicioEmRoteiro(): void {}
+
 export function executarRoteiroSePedido(_janela: BrowserWindow): void {}

@@ -10,10 +10,13 @@ import type {
   Configuracoes,
   Curriculo,
   EstadoBusca,
+  EstadoDoAcesso,
   FiltroDeVagas,
   FonteDeCursos,
+  NovaSenha,
   PerfilBusca,
   Plataforma,
+  ResultadoDoDesbloqueio,
   ResumoGeral,
   Rota,
   StatusVaga,
@@ -77,6 +80,27 @@ export interface ApiJobHunter {
   /** Encerra o app e o abre de novo. É o que resolve quando algo deixa de responder. */
   reiniciarApp(): Promise<void>;
 
+  // Senha do app (local e opcional: impede abrir o app, não criptografa os arquivos)
+  /** Com o app bloqueado, só esta função, `desbloquear` e `apagarTudoERecomecar` são atendidas. */
+  estadoDoAcesso(): Promise<EstadoDoAcesso>;
+  /** Tenta abrir o app. Depois de várias senhas erradas seguidas, as tentativas entram em pausa. */
+  desbloquear(senha: string): Promise<ResultadoDoDesbloqueio>;
+  /**
+   * Cria a senha ou troca a que existe (aí `atual` é obrigatória). Rejeita, com mensagem para a
+   * pessoa, senha fora do tamanho, dica que contém a senha e senha atual errada.
+   */
+  definirSenha(dados: NovaSenha): Promise<EstadoDoAcesso>;
+  /** Desliga a senha. Rejeita, com mensagem para a pessoa, quando a senha atual não confere. */
+  removerSenha(atual: string): Promise<EstadoDoAcesso>;
+  /** Bloqueia o app na hora: a janela é recarregada e passa a pedir a senha. */
+  bloquearAgora(): Promise<void>;
+  /**
+   * O caminho de quem esqueceu a senha: apaga todos os dados do app neste computador (currículo,
+   * vagas, alertas, configurações e a própria senha), desfaz o início junto com o Windows e
+   * reinicia o app, que volta ao primeiro uso. Não há como desfazer.
+   */
+  apagarTudoERecomecar(): Promise<void>;
+
   // Eventos vindos do processo principal. As duas funções devolvem outra que cancela a inscrição.
   /** Avisa que os dados de um assunto mudaram e devem ser lidos de novo. */
   aoMudar(ouvinte: (assunto: AssuntoDeMudanca) => void): () => void;
@@ -117,6 +141,12 @@ export const FUNCOES_PERMITIDAS = [
   'salvarConfiguracoes',
   'encerrarApp',
   'reiniciarApp',
+  'estadoDoAcesso',
+  'desbloquear',
+  'definirSenha',
+  'removerSenha',
+  'bloquearAgora',
+  'apagarTudoERecomecar',
 ] as const satisfies ReadonlyArray<keyof ApiJobHunter>;
 
 export type FuncaoDaApi = (typeof FUNCOES_PERMITIDAS)[number];

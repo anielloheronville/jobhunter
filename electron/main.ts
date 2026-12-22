@@ -1,26 +1,48 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, session, shell, Tray } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  Notification,
+  powerMonitor,
+  session,
+  shell,
+  Tray,
+} from 'electron';
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
+import { chamadaPermitida, criarAcesso } from '../core/acesso.ts';
+import type { Acesso } from '../core/acesso.ts';
 import { criarAdaptadorGupy } from '../core/adapters/gupy.ts';
 import { criarAdaptadorVagas } from '../core/adapters/vagas.ts';
 import { criarClienteHttp, USER_AGENT_PADRAO } from '../core/coleta/http.ts';
 import { linkPermitido } from '../core/coleta/links.ts';
 import { abrirBanco } from '../core/database/banco.ts';
+import type { Banco } from '../core/database/banco.ts';
 import { criarRepositorio } from '../core/database/repositorio.ts';
-import type { Alerta, AssuntoDeMudanca, Configuracoes, Rota } from '../core/dominio.ts';
+import type { Repositorio } from '../core/database/repositorio.ts';
+import type { Alerta, AssuntoDeMudanca, Rota } from '../core/dominio.ts';
 import { criarDicionario } from '../core/match/dicionario.ts';
 import type { DadosDoDicionario } from '../core/match/dicionario.ts';
 import { criarMotor } from '../core/motor.ts';
 import type { Motor } from '../core/motor.ts';
 import dadosDoDicionario from '../dados/competencias.json';
-import { CANAL_DE_CHAMADA, CANAL_DE_MUDANCA, CANAL_DE_NAVEGACAO, FUNCOES_PERMITIDAS } from './api.ts';
-import type { FuncaoDaApi } from './api.ts';
-import { emRoteiroDeTeste, executarRoteiroSePedido, prepararRoteiroDeTeste } from './roteiroDeTeste.ts';
+import { CANAL_DE_CHAMADA, CANAL_DE_MUDANCA, CANAL_DE_NAVEGACAO } from './api.ts';
+import { criarAtendente, criarTrava, funcoesDeAcesso, montarTabela } from './canal.ts';
+import type { Trava } from './canal.ts';
+import { criarRegistroDeNotificacoes, textoDoAvisoDeVagas } from './notificacoes.ts';
+import type { TextoDeNotificacao } from './notificacoes.ts';
+import { emRoteiroDeTeste, executarRoteiroSePedido, prepararReinicioEmRoteiro, prepararRoteiroDeTeste } from './roteiroDeTeste.ts';
 
 const ID_DO_APP = 'app.jobhunter.desktop';
 const URL_DE_DESENVOLVIMENTO = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
 const INTERVALO_DA_AGENDA_MS = 30_000;
 const ARGUMENTO_OCULTO = '--oculto';
+/** Depois de apagar os dados, o app não espera mais do que isto pela limpeza do navegador embutido antes de reiniciar. */
+const ESPERA_PELA_LIMPEZA_MS = 3000;
 
 // Fora da versão empacotada, os dados podem ir para outra pasta (testes e desenvolvimento).
 if (!app.isPackaged && process.env.JOBHUNTER_DADOS) {
@@ -56,12 +78,25 @@ function definirMenu(): void {
 
 let janela: BrowserWindow | null = null;
 let bandeja: Tray | null = null;
+let banco: Banco | null = null;
+let repositorio: Repositorio | null = null;
 let motor: Motor | null = null;
+let acesso: Acesso | null = null;
+/**
+ * Guarda o estado "bloqueado": `true` enquanto o app espera a senha. O estado mora só aqui, no
+ * processo principal: a interface pergunta e mostra a tela de bloqueio, mas quem recusa as
+ * chamadas é o canal (ver `registrarCanal` e canal.ts).
+ */
+let trava: Trava | null = null;
+/** Passa a `true` quando os dados foram apagados e o app está reiniciando: nada mais é atendido. */
+let recomecando = false;
+let agenda: ReturnType<typeof setInterval> | undefined;
 let encerrando = false;
 /** Tela que o clique na notificação mais recente deve abrir. */
 let rotaDaNotificacao: Rota | undefined;
-// As notificações em exibição ficam guardadas aqui; sem isso o coletor de lixo pode levá-las.
-const notificacoesAtivas = new Set<Notification>();
+// As notificações emitidas ficam guardadas aqui: sem isso o coletor de lixo pode levá-las, e é
+// por aqui que elas são recolhidas quando o app é bloqueado.
+const notificacoesEmitidas = criarRegistroDeNotificacoes();
 
 const caminhoDoIcone = () => path.join(__dirname, '..', 'recursos', 'icone.png');
 
@@ -131,10 +166,15 @@ function criarJanela(): BrowserWindow {
     if (encerrando || !bandeja) return;
     evento.preventDefault();
     nova.hide();
+    // Com senha, a janela fechada fica bloqueada: quem a reabrir pela bandeja precisa da senha.
+    bloquear();
     void avisarQueContinuaAberto();
   });
   nova.on('closed', () => {
     if (janela === nova) janela = null;
+    // A janela deixou de existir sem passar pelo fechamento acima e o app segue na bandeja:
+    // a próxima janela também começa pedindo a senha.
+    if (!encerrando) bloquear();
   });
 
   if (URL_DE_DESENVOLVIMENTO) {
@@ -151,10 +191,56 @@ function sair(): void {
 }
 
 function reiniciar(): void {
+  // O app que volta herda as variáveis de ambiente deste; em teste, não deve repetir o roteiro.
+  prepararReinicioEmRoteiro();
   // Quem pede para reiniciar quer ver a janela de novo: sem isto, o app aberto pelo Windows
   // no login (com --oculto) voltaria escondido no ícone perto do relógio.
   app.relaunch({ args: process.argv.slice(1).filter((argumento) => argumento !== ARGUMENTO_OCULTO) });
   sair();
+}
+
+/**
+ * Bloqueia o app, se houver senha definida: daqui em diante o canal só atende a tela de bloqueio.
+ * As buscas automáticas seguem normalmente.
+ */
+function bloquear(): void {
+  trava?.bloquear();
+}
+
+/** Diz se há senha definida. Depois de os dados serem apagados não há mais o que consultar. */
+function temSenha(): boolean {
+  return acesso?.estado().temSenha ?? false;
+}
+
+/** `true` enquanto o app espera a senha. Sem a trava (antes de iniciar, ou com os dados apagados), conta como bloqueado. */
+function estaBloqueado(): boolean {
+  return trava?.bloqueado() ?? true;
+}
+
+/**
+ * O que acontece a cada bloqueio. Os avisos emitidos com o app aberto mostram título de vaga e
+ * empresa, e continuariam na central de notificações do Windows: são recolhidos. A janela é
+ * recarregada pelo processo principal, para nada do que estava na tela (vagas, currículo,
+ * alertas) continuar na memória da interface; ao voltar, ela pergunta o estado e mostra só o
+ * pedido de senha.
+ */
+function aoBloquear(): void {
+  notificacoesEmitidas.recolherAsQueMostramDados();
+  if (janela && !janela.isDestroyed()) janela.webContents.reload();
+}
+
+/**
+ * "Buscar vagas agora", no menu do ícone perto do relógio. Passa pelo mesmo portão das chamadas
+ * da interface: com o app bloqueado, quem não sabe a senha não dispara buscas (elas gravam vagas
+ * e, repetidas, podem levar uma plataforma a recusar as consultas). O clique mostra a janela,
+ * que pede a senha.
+ */
+function buscarPelaBandeja(): void {
+  if (!chamadaPermitida('buscarAgora', estaBloqueado())) {
+    mostrarJanela();
+    return;
+  }
+  void motor?.buscarAgora();
 }
 
 async function atualizarBandeja(): Promise<void> {
@@ -176,7 +262,7 @@ function criarBandeja(): void {
     Menu.buildFromTemplate([
       { label: 'Abrir o JobHunter', click: () => mostrarJanela() },
       { label: 'Ver alertas', click: () => mostrarJanela('alertas') },
-      { label: 'Buscar vagas agora', click: () => void motor?.buscarAgora() },
+      { label: 'Buscar vagas agora', click: buscarPelaBandeja },
       { type: 'separator' },
       { label: 'Sair', click: sair },
     ]),
@@ -185,21 +271,25 @@ function criarBandeja(): void {
   void atualizarBandeja();
 }
 
-/** Mostra uma notificação do Windows. Clicar nela abre o app, na tela indicada. */
-function mostrarNotificacao(texto: { title: string; body: string }, rota?: Rota): void {
+/**
+ * Mostra uma notificação do Windows. Clicar nela abre o app, na tela indicada. `mostraDados`
+ * marca os avisos que trazem título de vaga ou empresa, recolhidos quando o app é bloqueado.
+ */
+function mostrarNotificacao(texto: TextoDeNotificacao, rota?: Rota, mostraDados = false): void {
   // Em testes automatizados a notificação só é registrada, para não aparecer na área de trabalho.
   if (emRoteiroDeTeste()) {
     console.log('[roteiro] notificação =>', JSON.stringify(texto));
+    notificacoesEmitidas.guardar({ close: () => console.log('[roteiro] notificação recolhida =>', JSON.stringify(texto.title)) }, mostraDados);
     return;
   }
   if (!Notification.isSupported()) return;
 
   const notificacao = new Notification(texto);
   rotaDaNotificacao = rota;
-  notificacoesAtivas.add(notificacao);
-  const liberar = () => notificacoesAtivas.delete(notificacao);
-  notificacao.on('close', liberar);
-  notificacao.on('failed', liberar);
+  // O evento "close" não solta a notificação: no Windows ele também vem quando o aviso só saiu
+  // da tela e foi para a central de notificações, de onde ainda precisa poder ser recolhido.
+  notificacoesEmitidas.guardar(notificacao, mostraDados);
+  notificacao.on('failed', () => notificacoesEmitidas.esquecer(notificacao));
   // No Windows o clique chega por `Notification.handleActivation`, registrado na inicialização,
   // que vale também para avisos já guardados na central de notificações.
   if (process.platform !== 'win32') notificacao.on('click', () => mostrarJanela(rota));
@@ -208,21 +298,10 @@ function mostrarNotificacao(texto: { title: string; body: string }, rota?: Rota)
 
 /** Uma notificação por busca, resumindo o que foi encontrado. Clicar abre a Central de Alertas. */
 function notificar(alertas: Alerta[]): void {
-  if (alertas.length === 0) return;
-  // A lista chega do maior match para o menor.
-  const [melhor] = alertas;
-  mostrarNotificacao(
-    alertas.length === 1
-      ? {
-          title: `Nova vaga com ${melhor.score}% de match`,
-          body: `${melhor.vaga.titulo}\n${melhor.vaga.empresa}`,
-        }
-      : {
-          title: `${alertas.length} novas vagas compatíveis`,
-          body: `A melhor: ${melhor.vaga.titulo} (${melhor.score}%). Clique para ver todas.`,
-        },
-    'alertas',
-  );
+  // Com o app bloqueado, o texto é genérico (ver textoDoAvisoDeVagas).
+  const bloqueado = estaBloqueado();
+  const texto = textoDoAvisoDeVagas(alertas, bloqueado);
+  if (texto) mostrarNotificacao(texto, 'alertas', !bloqueado);
 }
 
 /**
@@ -243,10 +322,42 @@ async function avisarQueContinuaAberto(): Promise<void> {
   }
 }
 
-function aplicarInicioAutomatico(configuracoes: Configuracoes): void {
+function definirInicioAutomatico(ligado: boolean): void {
   // Em desenvolvimento isso registraria o executável do Electron, não o do app.
   if (!app.isPackaged) return;
-  app.setLoginItemSettings({ openAtLogin: configuracoes.iniciarComWindows, args: [ARGUMENTO_OCULTO] });
+  app.setLoginItemSettings({ openAtLogin: ligado, args: [ARGUMENTO_OCULTO] });
+}
+
+/**
+ * O caminho de quem esqueceu a senha: apaga todos os dados do app neste computador (inclusive a
+ * senha), desfaz o início junto com o Windows e reinicia o app, que volta ao primeiro uso. Não
+ * confere senha nenhuma, de propósito; por isso a interface pede duas confirmações antes.
+ */
+async function apagarTudoERecomecar(): Promise<void> {
+  if (!banco || !repositorio) throw new Error('Os dados do app não estão disponíveis');
+  repositorio.apagarTudo();
+
+  // Daqui em diante nada mais é lido nem gravado. Com o banco fechado, uma busca que estava em
+  // andamento falha na próxima gravação, em vez de devolver vagas ao arquivo recém-apagado.
+  recomecando = true;
+  clearInterval(agenda);
+  banco.close();
+  banco = null;
+  repositorio = null;
+  motor = null;
+  acesso = null;
+  // Os avisos do Windows sobre as vagas apagadas saem junto, da tela e da central de notificações.
+  notificacoesEmitidas.recolherTodas();
+
+  definirInicioAutomatico(false);
+  // O que o navegador embutido guardou em disco sai junto (por exemplo, páginas de vagas lidas
+  // pela rede do Chromium, quando há proxy). É um complemento: se demorar, o reinício não espera.
+  const sessoes = [session.defaultSession, session.fromPartition('coleta')];
+  await Promise.race([
+    Promise.allSettled(sessoes.flatMap((sessao) => [sessao.clearStorageData(), sessao.clearCache()])),
+    new Promise((resolver) => setTimeout(resolver, ESPERA_PELA_LIMPEZA_MS)),
+  ]);
+  reiniciar();
 }
 
 /**
@@ -266,8 +377,7 @@ const buscarNaRede: typeof fetch = async (entrada, opcoes) => {
   return session.fromPartition('coleta').fetch(endereco, { ...opcoes, credentials: 'omit' } as RequestInit) as Promise<Response>;
 };
 
-function criarMotorDoApp(): Motor {
-  const repositorio = criarRepositorio(abrirBanco(path.join(app.getPath('userData'), 'jobhunter.db')));
+function criarMotorDoApp(repositorioDoApp: Repositorio): Motor {
   // O app se identifica pelo nome e pela versão. Só fora da versão empacotada (testes e
   // desenvolvimento) a identificação pode ser trocada por uma variável de ambiente.
   const identificacaoDeTeste = app.isPackaged ? undefined : process.env.JOBHUNTER_UA;
@@ -276,7 +386,7 @@ function criarMotorDoApp(): Motor {
     fetchImpl: buscarNaRede,
   });
   return criarMotor({
-    repositorio,
+    repositorio: repositorioDoApp,
     dicionario: criarDicionario(dadosDoDicionario as DadosDoDicionario),
     adaptadores: [criarAdaptadorGupy(http), criarAdaptadorVagas(http)],
     abrirExterno,
@@ -285,24 +395,22 @@ function criarMotorDoApp(): Motor {
       if (assunto === 'alertas') void atualizarBandeja();
     },
     aoAlertar: notificar,
-    aoMudarConfiguracoes: aplicarInicioAutomatico,
+    aoMudarConfiguracoes: (configuracoes) => definirInicioAutomatico(configuracoes.iniciarComWindows),
     encerrar: sair,
     reiniciar,
     versaoDoApp: app.getVersion(),
   });
 }
 
-function registrarCanal(): void {
-  const permitidas: ReadonlySet<string> = new Set(FUNCOES_PERMITIDAS);
-  ipcMain.handle(CANAL_DE_CHAMADA, async (evento: IpcMainInvokeEvent, nome: unknown, argumentos: unknown) => {
-    // Só a janela do app pode chamar, e só as funções da lista.
-    if (!janela || evento.sender !== janela.webContents) throw new Error('Origem não autorizada');
-    if (typeof nome !== 'string' || !permitidas.has(nome) || !Array.isArray(argumentos) || !motor) {
-      throw new Error('Chamada não reconhecida');
-    }
-    const funcao = motor[nome as FuncaoDaApi] as (...parametros: unknown[]) => Promise<unknown>;
-    return funcao(...argumentos);
-  });
+function registrarCanal(motorDoApp: Motor, acessoDoApp: Acesso, travaDoApp: Trava): void {
+  // Uma tabela só com tudo o que a interface pode chamar: as funções do motor e as de acesso.
+  const tabela = montarTabela(motorDoApp, funcoesDeAcesso({ acesso: acessoDoApp, trava: travaDoApp, apagarTudoERecomecar }));
+  const atender = criarAtendente({ tabela, bloqueado: travaDoApp.bloqueado, encerrado: () => recomecando });
+
+  ipcMain.handle(CANAL_DE_CHAMADA, (evento: IpcMainInvokeEvent, nome: unknown, argumentos: unknown) =>
+    // Só a janela do app pode chamar. O resto das conferências (nome, argumentos, bloqueio) é do atendente.
+    atender(janela !== null && evento.sender === janela.webContents, nome, argumentos),
+  );
 }
 
 // Uma única instância: abrir o app de novo traz a janela existente para a frente.
@@ -313,11 +421,19 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => mostrarJanela());
   app.on('before-quit', () => {
     encerrando = true;
+    // Com senha, o app volta bloqueado da próxima vez: os avisos com dados de vagas não ficam
+    // para trás na central de notificações.
+    if (temSenha()) notificacoesEmitidas.recolherAsQueMostramDados();
   });
 
   const iniciar = (): void => {
-    motor = criarMotorDoApp();
-    registrarCanal();
+    banco = abrirBanco(path.join(app.getPath('userData'), 'jobhunter.db'));
+    repositorio = criarRepositorio(banco);
+    acesso = criarAcesso({ documentos: repositorio });
+    // Com senha definida, o app sempre começa bloqueado.
+    trava = criarTrava({ temSenha, aoBloquear });
+    motor = criarMotorDoApp(repositorio);
+    registrarCanal(motor, acesso, trava);
     definirMenu();
     criarBandeja();
     janela = criarJanela();
@@ -331,9 +447,13 @@ if (!app.requestSingleInstanceLock()) {
     const iniciarOculto = process.argv.includes(ARGUMENTO_OCULTO) && bandeja !== null;
     if (!iniciarOculto) janela.once('ready-to-show', () => janela?.show());
 
+    // Bloquear a tela do Windows (Win + L, tampa fechada, tempo sem uso) bloqueia também o app.
+    powerMonitor.on('lock-screen', bloquear);
+
+    // As buscas automáticas não dependem da janela nem da senha: continuam com o app bloqueado.
     const verificar = () => void motor?.verificarAgenda().catch((erro) => console.error('Falha ao verificar a agenda:', erro));
     verificar();
-    setInterval(verificar, INTERVALO_DA_AGENDA_MS);
+    agenda = setInterval(verificar, INTERVALO_DA_AGENDA_MS);
 
     if (!app.isPackaged) executarRoteiroSePedido(janela);
   };

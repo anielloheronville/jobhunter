@@ -1,4 +1,5 @@
-// Barra lateral fixa: marca, navegação entre as telas e, no rodapé, o estado das buscas.
+// Barra lateral fixa: marca, navegação entre as telas (com o botão de bloquear, quando o app
+// tem senha) e, no rodapé, o estado das buscas.
 
 import {
   Bell,
@@ -9,13 +10,17 @@ import {
   Hand,
   House,
   LoaderCircle,
+  Lock,
   Radar,
   RefreshCw,
   Settings,
   Target,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
 import type { Rota } from '../../core/dominio.ts';
+import { bloquearApp } from '../nucleo/acesso.ts';
+import { useAvisar } from '../nucleo/avisos.tsx';
 import { useDadosDoApp } from '../nucleo/dadosDoApp.tsx';
 import { enderecoDe } from '../nucleo/rotas.ts';
 import { useAgora } from '../nucleo/useAgora.ts';
@@ -101,11 +106,14 @@ function GrupoDeNavegacao({
   itens,
   rotaAtual,
   naoLidos,
+  children,
 }: {
   titulo?: string;
   itens: ItemDeNavegacao[];
   rotaAtual: Rota;
   naoLidos: number;
+  /** Itens a mais no fim do grupo, que não levam a uma tela (cada um em seu `<li>`). */
+  children?: ReactNode;
 }) {
   return (
     <div>
@@ -121,6 +129,7 @@ function GrupoDeNavegacao({
             contador={item.rota === 'alertas' ? naoLidos : 0}
           />
         ))}
+        {children}
       </ul>
     </div>
   );
@@ -197,8 +206,35 @@ function EstadoDaBusca() {
   );
 }
 
+/**
+ * Bloqueia o app na hora. Tem a aparência dos itens de navegação, mas é um botão: não leva a
+ * uma tela, e a janela inteira é trocada pelo pedido de senha.
+ */
+function BotaoDeBloquear() {
+  const avisar = useAvisar();
+
+  function bloquear() {
+    // Quando dá certo não há o que fazer aqui: o processo principal recarrega a janela.
+    bloquearApp().catch(() => avisar({ tipo: 'erro', mensagem: 'Não foi possível bloquear o app. Tente de novo.' }));
+  }
+
+  return (
+    <li>
+      <button
+        type="button"
+        title="Fecha o que está na tela e pede a senha para voltar"
+        onClick={bloquear}
+        className="group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium text-texto-suave transition-colors duration-150 select-none hover:bg-realce-forte/60 hover:text-texto"
+      >
+        <Lock size={17} aria-hidden="true" className="shrink-0 text-texto-apagado group-hover:text-texto-suave" />
+        <span className="min-w-0 flex-1 truncate">Bloquear</span>
+      </button>
+    </li>
+  );
+}
+
 export function BarraLateral({ rotaAtual }: { rotaAtual: Rota }) {
-  const { resumo } = useDadosDoApp();
+  const { resumo, acesso } = useDadosDoApp();
   const naoLidos = resumo.dados?.alertasNaoLidos ?? 0;
 
   return (
@@ -210,7 +246,10 @@ export function BarraLateral({ rotaAtual }: { rotaAtual: Rota }) {
       <nav aria-label="Telas do app" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-2">
         <GrupoDeNavegacao itens={ACOMPANHAR} rotaAtual={rotaAtual} naoLidos={naoLidos} />
         <GrupoDeNavegacao titulo="Meu perfil" itens={MEU_PERFIL} rotaAtual={rotaAtual} naoLidos={naoLidos} />
-        <GrupoDeNavegacao titulo="Ajustes" itens={AJUSTES} rotaAtual={rotaAtual} naoLidos={naoLidos} />
+        <GrupoDeNavegacao titulo="Ajustes" itens={AJUSTES} rotaAtual={rotaAtual} naoLidos={naoLidos}>
+          {/* Só existe o que bloquear quando há senha. */}
+          {acesso.temSenha && <BotaoDeBloquear />}
+        </GrupoDeNavegacao>
       </nav>
 
       <div className="shrink-0 p-3">

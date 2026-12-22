@@ -1,5 +1,6 @@
-// Configurações: frequência das buscas, alertas, início com o Windows, encerramento do app e a seção "Sobre".
-// Cada mudança é salva na hora; não existe botão de salvar.
+// Configurações: frequência das buscas, alertas, início com o Windows, encerramento do app, a
+// senha do app e a seção "Sobre". Cada mudança é salva na hora; não existe botão de salvar. A
+// exceção é a senha, que tem botões próprios (ver SenhaDoApp.tsx).
 
 import { Check, HeartHandshake, LoaderCircle, LockKeyhole, MousePointerClick, Power } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -12,7 +13,9 @@ import { Cartao, Secao } from '../componentes/Estados.tsx';
 import { Tela } from '../componentes/Tela.tsx';
 import { useAvisar } from '../nucleo/avisos.tsx';
 import { useDadosDoApp } from '../nucleo/dadosDoApp.tsx';
+import { registrarPendencia } from '../nucleo/pendencias.ts';
 import { useTelaPronta } from '../nucleo/prontidao.tsx';
+import { SecaoDaSenha } from './SenhaDoApp.tsx';
 
 type Mudancas = Partial<Configuracoes>;
 
@@ -110,10 +113,13 @@ export function TelaDeConfiguracoes() {
     };
   }
 
-  // Ao sair da tela, o que estava esperando para ser salvo é enviado na hora.
+  // Ao sair da tela, o que estava esperando para ser salvo é enviado na hora. Enquanto ela está
+  // aberta, quem vai recarregar a janela (os botões de bloquear) pede esse envio antes.
   useEffect(() => {
     montado.current = true;
+    const cancelarRegistro = registrarPendencia(enviarPendente);
     return () => {
+      cancelarRegistro();
       montado.current = false;
       const pendente = agendado.current;
       if (!pendente) return;
@@ -121,7 +127,8 @@ export function TelaDeConfiguracoes() {
       window.clearTimeout(pendente.temporizador);
       void enviar(pendente.mudancas);
     };
-    // `enviar` só usa referências estáveis; o efeito existe para o momento de sair da tela.
+    // `enviar` e `enviarPendente` só usam referências estáveis; o efeito existe para o momento
+    // de entrar na tela e o de sair dela.
   }, []);
 
   /** Horários só são salvos quando estão completos; enquanto a pessoa digita, ficam só na tela. */
@@ -139,6 +146,26 @@ export function TelaDeConfiguracoes() {
   // Sem buscas automáticas, os textos da seção "Sistema" não prometem buscas em segundo plano.
   const buscaManual = valores.frequencia === 'manual';
 
+  /** Envia na hora o que ainda esperava para ser salvo: o app vai fechar ou a janela vai ser recarregada. */
+  async function enviarPendente() {
+    const pendente = agendado.current;
+    if (!pendente) return;
+    agendado.current = null;
+    window.clearTimeout(pendente.temporizador);
+    await enviar(pendente.mudancas);
+  }
+
+  /**
+   * No fim de um gesto (soltar o botão do mouse ou uma tecla, sair de um campo), o que esperava
+   * para ser salvo é enviado na hora. O atraso serve para não gravar a cada passo de um gesto em
+   * andamento; terminado o gesto, esperar só abriria espaço para a mudança se perder: o app pode
+   * ser bloqueado logo em seguida pelo processo principal (janela fechada, tela do Windows
+   * bloqueada), que recarrega a janela sem avisar esta tela.
+   */
+  function aoTerminarGesto() {
+    void enviarPendente();
+  }
+
   // Encerrar de verdade: fechar a janela só a esconde, e o app continua no ícone perto do relógio.
   const [encerrando, setEncerrando] = useState(false);
 
@@ -155,12 +182,7 @@ export function TelaDeConfiguracoes() {
     setEncerrando(true);
     try {
       // O que ainda esperava para ser salvo é enviado antes.
-      const pendente = agendado.current;
-      if (pendente) {
-        agendado.current = null;
-        window.clearTimeout(pendente.temporizador);
-        await enviar(pendente.mudancas);
-      }
+      await enviarPendente();
       await window.jobhunter.encerrarApp();
       // O app fecha em seguida. Se a janela ainda estiver aqui daqui a pouco, o pedido não funcionou.
       window.setTimeout(naoEncerrou, ESPERA_PELO_ENCERRAMENTO_MS);
@@ -190,7 +212,7 @@ export function TelaDeConfiguracoes() {
         </p>
       }
     >
-      <div className="space-y-8">
+      <div className="space-y-8" onPointerUp={aoTerminarGesto} onKeyUp={aoTerminarGesto} onBlur={aoTerminarGesto}>
         <Secao titulo="Buscas automáticas" apoio="De quanto em quanto tempo o app procura vagas novas sozinho.">
           <Cartao className="overflow-hidden">
             <EscolhaDeFrequencia
@@ -340,6 +362,8 @@ export function TelaDeConfiguracoes() {
             </LinhaDeAjuste>
           </Cartao>
         </Secao>
+
+        <SecaoDaSenha buscaManual={buscaManual} />
 
         <Secao titulo="Sobre o JobHunter">
           <Cartao>

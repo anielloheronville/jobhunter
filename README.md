@@ -19,6 +19,7 @@ Feito para quem está em busca de recolocação: você carrega o currículo, diz
 - **Organiza a sua busca:** salvar, marcar candidatura enviada, ignorar, e filtros por situação, modalidade, plataforma e match mínimo.
 - **Atalho para o LinkedIn:** abre no navegador a pesquisa de vagas do cargo. O app não coleta nada do LinkedIn.
 - **Trabalha em segundo plano:** fica no ícone perto do relógio e pode iniciar junto com o Windows. Há horário de silêncio para as notificações.
+- **Senha para abrir o app (opcional):** guardada só neste computador, é pedida ao abrir o app, depois que a janela é fechada e quando a tela do Windows é bloqueada. Você cria, troca ou remove a senha em Configurações.
 
 O JobHunter não se candidata por você. Para cada vaga ele abre a página original, e a candidatura é feita lá.
 
@@ -29,6 +30,7 @@ O JobHunter não se candidata por você. Para cada vaga ele abre a página origi
 - O que sai do computador são os **cargos que você procura**, enviados como termo de busca à Gupy e ao Vagas.com, do mesmo jeito que uma pesquisa feita no site.
 - Os atalhos de cursos e do LinkedIn abrem o seu navegador com a pesquisa pronta: só quando você clica, o nome da competência vai para o site escolhido (Google, YouTube, Coursera ou Udemy) e o cargo vai para o LinkedIn.
 - O match é calculado por regras fixas, no próprio app, a partir de um dicionário de competências. Não há inteligência artificial nem serviço externo no cálculo.
+- A senha do app, opcional, fica só neste computador e nunca em texto puro. Ela **impede abrir o app, mas não criptografa os arquivos**: quem souber onde eles ficam guardados ainda consegue ler os dados por fora do JobHunter. Senha esquecida não tem recuperação; o caminho é apagar os dados do app e começar de novo.
 
 ## Como instalar
 

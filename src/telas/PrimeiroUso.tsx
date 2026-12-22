@@ -1,22 +1,27 @@
 // Assistente de primeiro uso: três passos (currículo, cargos, frequência) que terminam com a
-// primeira busca já em andamento. Ocupa a janela inteira, sem a barra lateral.
+// primeira busca já em andamento. Ocupa a janela inteira, sem a barra lateral. No último passo
+// há um convite para proteger o app com senha: um botão ao lado de "Concluir", que não ocupa
+// altura nenhuma. Quem não quer senha não ganha passo, clique nem rolagem a mais.
 
-import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, LockKeyhole, Rocket } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, KeyRound, LockKeyhole, Rocket } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Configuracoes, Curriculo, Frequencia, PerfilBusca } from '../../core/dominio.ts';
+import type { Configuracoes, Curriculo, EstadoDoAcesso, Frequencia, PerfilBusca } from '../../core/dominio.ts';
 import { Marca } from '../componentes/BarraLateral.tsx';
 import { Botao } from '../componentes/Botao.tsx';
 import { CampoDeEtiquetas, juntarEtiquetas } from '../componentes/CampoDeEtiquetas.tsx';
 import { EscolhaDeFrequencia, horarioValido } from '../componentes/EscolhaDeFrequencia.tsx';
 import { BotaoDeReiniciar, Esqueleto } from '../componentes/Estados.tsx';
 import { Etiqueta } from '../componentes/Etiquetas.tsx';
+import { CamposDeNovaSenha } from '../componentes/Senha.tsx';
 import { EnvioDeCurriculo } from '../curriculo/EnvioDeCurriculo.tsx';
+import { mensagemDaRecusa, NOVA_SENHA_VAZIA, problemaDaNovaSenha } from '../nucleo/acesso.ts';
+import type { ValoresDaNovaSenha } from '../nucleo/acesso.ts';
 import { useAvisar } from '../nucleo/avisos.tsx';
 import { useTelaPronta } from '../nucleo/prontidao.tsx';
 import { navegar } from '../nucleo/rotas.ts';
 import { useConsulta } from '../nucleo/useConsulta.ts';
-import { fraseDasCompetenciasMantidas, LIMITES_DO_PERFIL, LISTA_DE_PLATAFORMAS, plural } from '../textos.ts';
+import { fraseDasCompetenciasMantidas, LIMITES_DO_PERFIL, LISTA_DE_PLATAFORMAS, plural, SOBRE_A_SENHA } from '../textos.ts';
 
 type Passo = 1 | 2 | 3;
 
@@ -150,13 +155,88 @@ function PreviaDoCurriculo({ curriculo }: { curriculo: Curriculo }) {
   );
 }
 
+/** O que a senha faz, em uma frase: aparece no painel aberto e como dica do botão que o abre. */
+const PARA_QUE_SERVE_A_SENHA = 'Para outra pessoa não abrir o JobHunter neste computador.';
+
+interface PropriedadesDaSenhaOpcional {
+  /** A senha já foi criada (por exemplo, em uma tentativa de concluir que parou depois dela). */
+  criada: boolean;
+  aberta: boolean;
+  aoFechar: () => void;
+  valores: ValoresDaNovaSenha;
+  aoMudar: (valores: ValoresDaNovaSenha) => void;
+  erro: string | null;
+  disabled: boolean;
+}
+
+/**
+ * A parte opcional da senha, no último passo. Fechada, não mostra nada: o convite é o botão
+ * "Criar senha (opcional)" do rodapé, ao lado de "Concluir", e quem não quer senha conclui sem
+ * rolar a tela. Aberta, mostra os campos; a senha é criada junto com a conclusão.
+ */
+function SenhaOpcional({ criada, aberta, aoFechar, valores, aoMudar, erro, disabled }: PropriedadesDaSenhaOpcional) {
+  const id = useId();
+
+  if (criada) {
+    return (
+      <p className="flex items-start gap-2.5 rounded-xl border border-sucesso-borda bg-sucesso-suave px-5 py-3.5 text-sm text-texto">
+        <CircleCheck size={18} className="mt-px shrink-0 text-sucesso" aria-hidden="true" />
+        {SOBRE_A_SENHA.criada}
+      </p>
+    );
+  }
+  if (!aberta) return null;
+
+  return (
+    <div role="group" aria-labelledby={`${id}-titulo`} className="animate-surgir rounded-xl border border-borda">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
+        <div className="min-w-0 flex-1 basis-60">
+          <p id={`${id}-titulo`} className="text-sm font-medium text-texto">
+            Proteger o app com senha <span className="font-normal text-texto-apagado">(opcional)</span>
+          </p>
+          <p className="mt-0.5 text-sm text-texto-suave">
+            {PARA_QUE_SERVE_A_SENHA} Se preferir, deixe para depois: dá para criar a senha em Configurações.
+          </p>
+        </div>
+        <Botao tamanho="p" disabled={disabled} onClick={aoFechar}>
+          Agora não
+        </Botao>
+      </div>
+
+      <div className="space-y-4 border-t border-borda px-5 py-4">
+        <CamposDeNovaSenha
+          valores={valores}
+          aoMudar={aoMudar}
+          rotuloDaSenha="Senha"
+          idDoErro={`${id}-erro`}
+          focoNaSenha
+          disabled={disabled}
+        />
+        <p className="text-xs text-texto-suave">
+          {SOBRE_A_SENHA.oQueNaoFaz} {SOBRE_A_SENHA.semRecuperacao}
+        </p>
+        {erro && (
+          <p id={`${id}-erro`} role="alert" className="flex items-start gap-2 text-sm text-perigo">
+            <CircleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            {erro}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface Propriedades {
   configuracoes: Configuracoes;
   /** Chamado com as configurações já gravadas, quando o assistente termina. */
   aoConcluir: (configuracoes: Configuracoes) => void;
+  /** `true` quando o app já tem senha. */
+  temSenha: boolean;
+  /** Chamado com a situação nova quando a pessoa cria a senha pelo assistente. */
+  aoCriarSenha: (acesso: EstadoDoAcesso) => void;
 }
 
-export function PrimeiroUso({ configuracoes, aoConcluir }: Propriedades) {
+export function PrimeiroUso({ configuracoes, aoConcluir, temSenha, aoCriarSenha }: Propriedades) {
   const perfil = useConsulta(() => window.jobhunter.obterPerfil(), ['perfil']);
   const curriculo = useConsulta(() => window.jobhunter.obterCurriculo(), ['curriculo']);
   const carregando = perfil.carregando || curriculo.carregando;
@@ -173,6 +253,16 @@ export function PrimeiroUso({ configuracoes, aoConcluir }: Propriedades) {
   const [erro, setErro] = useState<string | null>(null);
   /** `true` enquanto o arquivo do currículo é lido e guardado. */
   const [enviandoCurriculo, setEnviandoCurriculo] = useState(false);
+  /** A parte opcional da senha: fechada até a pessoa pedir. */
+  const [querSenha, setQuerSenha] = useState(false);
+  const [novaSenha, setNovaSenha] = useState<ValoresDaNovaSenha>(NOVA_SENHA_VAZIA);
+  const [erroDaSenha, setErroDaSenha] = useState<string | null>(null);
+  /** `true` depois que a senha foi criada por este assistente: a confirmação aparece ao chegar no Início. */
+  const senhaCriadaAqui = useRef(false);
+  const idDaSenha = useId();
+  const cartao = useRef<HTMLElement>(null);
+  const conviteDaSenha = useRef<HTMLButtonElement>(null);
+  const devolverFocoAoConvite = useRef(false);
 
   const cargos = cargosEscolhidos ?? perfil.dados?.cargos ?? [];
   const curriculoAtual = curriculo.dados ?? null;
@@ -203,10 +293,59 @@ export function PrimeiroUso({ configuracoes, aoConcluir }: Propriedades) {
     irPara(3);
   }
 
+  function abrirOuFecharSenha(aberta: boolean) {
+    setQuerSenha(aberta);
+    setErroDaSenha(null);
+    // "Agora não" desiste da senha: o que foi digitado não fica guardado na tela.
+    if (!aberta) {
+      setNovaSenha(NOVA_SENHA_VAZIA);
+      devolverFocoAoConvite.current = true;
+    }
+  }
+
+  // Abertos, os campos da senha empurram o rodapé para baixo: a tela rola até o fim do cartão,
+  // para os campos e o botão de concluir aparecerem juntos. Fechados por "Agora não", o foco
+  // volta para o botão que os abriu, que reaparece no rodapé.
+  useEffect(() => {
+    if (querSenha) {
+      cartao.current?.scrollIntoView({ block: 'end' });
+    } else if (devolverFocoAoConvite.current) {
+      devolverFocoAoConvite.current = false;
+      conviteDaSenha.current?.focus();
+    }
+  }, [querSenha]);
+
+  // O erro da senha aparece logo acima do rodapé e o empurra: a tela acompanha, para o botão de
+  // concluir não ficar cortado.
+  useEffect(() => {
+    if (erroDaSenha !== null) cartao.current?.scrollIntoView({ block: 'end' });
+  }, [erroDaSenha]);
+
   async function concluir() {
     if (concluindo) return;
+
+    // Campos abertos e vazios valem como "sem senha". Com algo digitado, a senha precisa estar
+    // certa antes de qualquer coisa ser gravada.
+    const comSenha =
+      querSenha && !temSenha && (novaSenha.nova !== '' || novaSenha.repetida !== '' || novaSenha.dica.trim() !== '');
+    const problema = comSenha ? problemaDaNovaSenha(novaSenha) : null;
+    setErroDaSenha(problema);
+    if (problema) return;
+
     setConcluindo(true);
     setErro(null);
+
+    if (comSenha) {
+      try {
+        aoCriarSenha(await window.jobhunter.definirSenha({ nova: novaSenha.nova, dica: novaSenha.dica }));
+        setNovaSenha(NOVA_SENHA_VAZIA);
+        senhaCriadaAqui.current = true;
+      } catch (falha) {
+        setErroDaSenha(mensagemDaRecusa(falha, 'Não foi possível criar a senha. Tente de novo, ou clique em "Agora não" e crie depois, em Configurações.'));
+        setConcluindo(false);
+        return;
+      }
+    }
 
     let novas: Configuracoes;
     try {
@@ -236,6 +375,9 @@ export function PrimeiroUso({ configuracoes, aoConcluir }: Propriedades) {
     }
 
     navegar('inicio');
+    // A confirmação acompanha a pessoa até o Início: sem ela, só a próxima abertura do app
+    // mostraria que a senha passou a valer.
+    if (senhaCriadaAqui.current) avisar({ tipo: 'sucesso', mensagem: SOBRE_A_SENHA.criada });
     aoConcluir(novas);
   }
 
@@ -330,7 +472,7 @@ export function PrimeiroUso({ configuracoes, aoConcluir }: Propriedades) {
     );
   } else {
     conteudo = (
-      <div className="space-y-4">
+      <div className="flex flex-col gap-4">
         <div className="overflow-hidden rounded-xl border border-borda">
           <EscolhaDeFrequencia
             valor={frequencia}
@@ -338,6 +480,21 @@ export function PrimeiroUso({ configuracoes, aoConcluir }: Propriedades) {
             horaDiaria={horaDiaria}
             aoMudarHora={setHoraDiaria}
             recomendada="3h"
+          />
+        </div>
+        {/* Sempre na página, para o botão do rodapé apontar para onde os campos aparecem; vazio, não ocupa espaço. */}
+        <div id={idDaSenha} className="empty:hidden">
+          <SenhaOpcional
+            criada={temSenha}
+            aberta={querSenha}
+            aoFechar={() => abrirOuFecharSenha(false)}
+            valores={novaSenha}
+            aoMudar={(valores) => {
+              setNovaSenha(valores);
+              setErroDaSenha(null);
+            }}
+            erro={erroDaSenha}
+            disabled={concluindo}
           />
         </div>
         {erro && (
@@ -359,9 +516,28 @@ export function PrimeiroUso({ configuracoes, aoConcluir }: Propriedades) {
         <Botao variante="fantasma" tamanho="g" icone={ArrowLeft} disabled={concluindo} onClick={() => irPara(2)}>
           Voltar
         </Botao>
-        <Botao variante="primario" tamanho="g" icone={Rocket} carregando={concluindo} onClick={() => void concluir()}>
-          Concluir e buscar vagas
-        </Botao>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {/* O convite da senha mora aqui, ao lado de "Concluir": fechado, não aumenta a altura do passo. */}
+          {!temSenha && !querSenha && (
+            <Botao
+              ref={conviteDaSenha}
+              tamanho="g"
+              icone={KeyRound}
+              aria-expanded={false}
+              aria-controls={idDaSenha}
+              title={`${PARA_QUE_SERVE_A_SENHA} Dá para criar depois, em Configurações.`}
+              disabled={concluindo}
+              onClick={() => abrirOuFecharSenha(true)}
+            >
+              <span>
+                Criar senha <span className="font-normal text-texto-apagado">(opcional)</span>
+              </span>
+            </Botao>
+          )}
+          <Botao variante="primario" tamanho="g" icone={Rocket} carregando={concluindo} onClick={() => void concluir()}>
+            Concluir e buscar vagas
+          </Botao>
+        </div>
       </>
     );
   }
@@ -378,7 +554,7 @@ export function PrimeiroUso({ configuracoes, aoConcluir }: Propriedades) {
           <Progresso atual={passo} />
         </div>
 
-        <section className="mt-6 rounded-xl border border-borda bg-superficie p-6" aria-labelledby="titulo-do-passo">
+        <section ref={cartao} className="mt-6 rounded-xl border border-borda bg-superficie p-6" aria-labelledby="titulo-do-passo">
           <p className="text-xs font-semibold tracking-wider text-destaque uppercase">Passo {passo} de 3</p>
           <h1
             ref={titulo}

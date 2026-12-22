@@ -553,6 +553,52 @@ export function criarRepositorio(banco: Banco) {
     banco.prepare('DELETE FROM documentos WHERE chave = ?').run(chave);
   }
 
+  // --- Apagar tudo -----------------------------------------------------------
+
+  /**
+   * Apaga todos os dados do app: as linhas de todas as tabelas, inclusive das que vierem a
+   * existir. O esquema fica, e o app volta ao primeiro uso.
+   *
+   * Apagar uma linha só marca o espaço dela como livre; o texto continuaria no arquivo. Por isso
+   * o que está nas tabelas é trocado por zeros ao ser apagado (`secure_delete`), o arquivo é
+   * refeito sem as páginas livres (`VACUUM`) e o arquivo auxiliar de gravações (WAL) é
+   * esvaziado: o currículo e as vagas não sobram no conteúdo de nenhum dos dois.
+   *
+   * O que isto não garante: o texto que já estava em páginas livres (apagado ou trocado em outro
+   * momento) sai do arquivo quando ele é encurtado, sem passar pelos zeros; e, em SSD, mesmo um
+   * trecho sobrescrito pode continuar em blocos antigos do disco, fora do alcance do app.
+   *
+   * Lança erro quando outro programa está com o banco aberto e impede a limpeza do arquivo. As
+   * linhas já foram apagadas, mas o texto ainda pode estar no arquivo; chamar de novo, com o
+   * banco livre, termina o serviço.
+   */
+  function apagarTudo(): void {
+    banco.exec('PRAGMA secure_delete = ON');
+    const tabelas = banco
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+      .all() as unknown as Array<{ name: string }>;
+    emTransacao(banco, () => {
+      for (const { name } of tabelas) banco.exec(`DELETE FROM "${name.replaceAll('"', '""')}"`);
+    });
+    // Os comandos a seguir não podem rodar dentro de uma transação.
+    // Os zeros do apagamento estão, por enquanto, só no arquivo auxiliar. Eles precisam chegar ao
+    // arquivo principal antes do VACUUM: ele encurta o arquivo, e o trecho cortado voltaria para
+    // o disco ainda com o texto antigo.
+    esvaziarArquivoAuxiliar();
+    banco.exec('VACUUM');
+    esvaziarArquivoAuxiliar();
+  }
+
+  /**
+   * Passa para o arquivo principal o que está no arquivo auxiliar de gravações (WAL) e o esvazia.
+   * Quando outra conexão está usando o banco, o SQLite não consegue terminar e diz isso na
+   * resposta, sem lançar erro. Aqui vira erro: o conteúdo apagado continuaria no arquivo.
+   */
+  function esvaziarArquivoAuxiliar(): void {
+    const { busy: ocupado } = banco.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy: number };
+    if (ocupado !== 0) throw new Error('O arquivo de dados está em uso por outro programa e não pôde ser limpo');
+  }
+
   return {
     registrarVaga, desfazerReaberturas, listarVagas, obterVaga, vagaParaDetalhar, vagasSemDescricao,
     registrarTentativaDeDetalhe, registrarErroDeDetalhe, zerarTentativasDeDetalhe, gravarDetalhe, vagasParaAnalise,
@@ -560,7 +606,7 @@ export function criarRepositorio(banco: Banco) {
     vagasParaAlertar, criarAlerta, listarAlertas, marcarAlertaComoLido, marcarAlertasDaVagaComoLidos, marcarTodosOsAlertasComoLidos,
     contarAlertasNaoLidos,
     iniciarExecucao, concluirExecucao, ultimaExecucao, execucoesSeguidasCom, definirConector, conectores,
-    lerDocumento, gravarDocumento, apagarDocumento,
+    lerDocumento, gravarDocumento, apagarDocumento, apagarTudo,
     emTransacao: <T>(funcao: () => T) => emTransacao(banco, funcao),
   };
 }

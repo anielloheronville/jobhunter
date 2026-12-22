@@ -1,10 +1,11 @@
-// Estrutura do app: decide entre o assistente de primeiro uso e as telas com barra lateral,
+// Estrutura do app: pergunta se o app está bloqueado por senha (e, se estiver, mostra só a tela
+// de bloqueio), decide entre o assistente de primeiro uso e as telas com barra lateral,
 // acompanha o endereço ("#/vagas/12") e mantém os dados que várias telas compartilham.
 
 import { LoaderCircle, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Configuracoes, EstadoBusca, EstadoConector, ResumoExecucao } from '../core/dominio.ts';
+import type { Configuracoes, EstadoBusca, EstadoConector, EstadoDoAcesso, ResumoExecucao, Rota } from '../core/dominio.ts';
 import { BarraLateral, Marca } from './componentes/BarraLateral.tsx';
 import { Botao, LinkBotao } from './componentes/Botao.tsx';
 import { AvisoDeErro, BotaoDeReiniciar } from './componentes/Estados.tsx';
@@ -18,6 +19,7 @@ import type { Endereco } from './nucleo/rotas.ts';
 import { useConsulta } from './nucleo/useConsulta.ts';
 import { COMO_ENCERRAR_E_ABRIR_DE_NOVO, PLATAFORMAS, plural } from './textos.ts';
 import { Alertas } from './telas/Alertas.tsx';
+import { Bloqueio } from './telas/Bloqueio.tsx';
 import { prepararFiltroDeVagas } from './telas/filtroDeVagas.ts';
 import { Gaps } from './telas/Gaps.tsx';
 import { Inicio } from './telas/Inicio.tsx';
@@ -219,9 +221,11 @@ interface PropriedadesDoAplicativo {
   endereco: Endereco;
   configuracoes: Configuracoes;
   definirConfiguracoes: (configuracoes: Configuracoes) => void;
+  acesso: EstadoDoAcesso;
+  definirAcesso: (acesso: EstadoDoAcesso) => void;
 }
 
-function Aplicativo({ endereco, configuracoes, definirConfiguracoes }: PropriedadesDoAplicativo) {
+function Aplicativo({ endereco, configuracoes, definirConfiguracoes, acesso, definirAcesso }: PropriedadesDoAplicativo) {
   const avisar = useAvisar();
   const resumo = useConsulta(
     () => window.jobhunter.resumoGeral(),
@@ -290,8 +294,8 @@ function Aplicativo({ endereco, configuracoes, definirConfiguracoes }: Proprieda
   }, [estadoDaBusca, avisar]);
 
   const dados = useMemo<DadosDoApp>(
-    () => ({ resumo, busca, configuracoes, definirConfiguracoes, iniciarBusca, iniciandoBusca }),
-    [resumo, busca, configuracoes, definirConfiguracoes, iniciarBusca, iniciandoBusca],
+    () => ({ resumo, busca, configuracoes, definirConfiguracoes, iniciarBusca, iniciandoBusca, acesso, definirAcesso }),
+    [resumo, busca, configuracoes, definirConfiguracoes, iniciarBusca, iniciandoBusca, acesso, definirAcesso],
   );
 
   const conteudo = useRef<HTMLElement>(null);
@@ -335,7 +339,21 @@ function TelaCheia({ children }: { children: ReactNode }) {
   );
 }
 
-function Raiz() {
+/** Avisa aos testes automatizados qual tela está na janela e se ela terminou de carregar. */
+function marcarRaiz(rota: string, pronto: boolean): void {
+  const raiz = document.getElementById('raiz');
+  if (!raiz) return;
+  raiz.dataset.rota = rota;
+  raiz.dataset.pronto = pronto ? 'true' : 'false';
+}
+
+interface PropriedadesDoAppAberto {
+  acesso: EstadoDoAcesso;
+  definirAcesso: (acesso: EstadoDoAcesso) => void;
+}
+
+/** O app com a porta aberta: sem senha, ou com a senha já conferida. Só aqui os dados são lidos. */
+function AppAberto({ acesso, definirAcesso }: PropriedadesDoAppAberto) {
   const endereco = useEndereco();
   const configuracoes = useConsulta(() => window.jobhunter.obterConfiguracoes(), ['configuracoes']);
 
@@ -349,36 +367,7 @@ function Raiz() {
   const prontidao = useProntidao(chave);
 
   // Os testes automatizados acompanham estes dois atributos no elemento raiz da página.
-  useLayoutEffect(() => {
-    const raiz = document.getElementById('raiz');
-    if (!raiz) return;
-    raiz.dataset.rota = nomeDaRota;
-    raiz.dataset.pronto = prontidao.pronto ? 'true' : 'false';
-  }, [nomeDaRota, prontidao.pronto]);
-
-  // O processo principal pode pedir uma tela, por exemplo ao clicar em uma notificação.
-  useEffect(
-    () =>
-      window.jobhunter.aoNavegar((rota) => {
-        if (ROTAS.includes(rota)) navegar(rota);
-      }),
-    [],
-  );
-
-  // Um arquivo solto fora da área de envio não deve fazer nada (o padrão seria abri-lo na janela).
-  useEffect(() => {
-    const recusar = (evento: DragEvent) => {
-      if (evento.defaultPrevented) return;
-      evento.preventDefault();
-      if (evento.dataTransfer) evento.dataTransfer.dropEffect = 'none';
-    };
-    window.addEventListener('dragover', recusar);
-    window.addEventListener('drop', recusar);
-    return () => {
-      window.removeEventListener('dragover', recusar);
-      window.removeEventListener('drop', recusar);
-    };
-  }, []);
+  useLayoutEffect(() => marcarRaiz(nomeDaRota, prontidao.pronto), [nomeDaRota, prontidao.pronto]);
 
   if (configuracoes.dados === undefined) {
     return configuracoes.erro ? (
@@ -400,12 +389,105 @@ function Raiz() {
   return (
     <ProvedorDeProntidao valor={prontidao.valor}>
       {emPrimeiroUso ? (
-        <PrimeiroUso configuracoes={configuracoes.dados} aoConcluir={configuracoes.definir} />
+        <PrimeiroUso
+          configuracoes={configuracoes.dados}
+          aoConcluir={configuracoes.definir}
+          temSenha={acesso.temSenha}
+          aoCriarSenha={definirAcesso}
+        />
       ) : (
-        <Aplicativo endereco={endereco} configuracoes={configuracoes.dados} definirConfiguracoes={configuracoes.definir} />
+        <Aplicativo
+          endereco={endereco}
+          configuracoes={configuracoes.dados}
+          definirConfiguracoes={configuracoes.definir}
+          acesso={acesso}
+          definirAcesso={definirAcesso}
+        />
       )}
     </ProvedorDeProntidao>
   );
+}
+
+function Raiz() {
+  // A primeira pergunta ao processo principal é sempre esta. Enquanto ele disser que o app está
+  // bloqueado, nenhuma outra função é chamada: só a tela de bloqueio existe.
+  const [acesso, setAcesso] = useState<EstadoDoAcesso | undefined>(undefined);
+  const [semResposta, setSemResposta] = useState(false);
+
+  const consultarAcesso = useCallback(() => {
+    setSemResposta(false);
+    window.jobhunter.estadoDoAcesso().then(setAcesso, () => setSemResposta(true));
+  }, []);
+  useEffect(consultarAcesso, [consultarAcesso]);
+
+  const bloqueado = acesso?.bloqueado === true;
+  const aberto = acesso !== undefined && !bloqueado;
+
+  // A tela de bloqueio não carrega dados: está pronta assim que aparece.
+  useLayoutEffect(() => {
+    if (bloqueado) marcarRaiz('bloqueio', true);
+  }, [bloqueado]);
+
+  // O processo principal pode pedir uma tela, por exemplo ao clicar em uma notificação. Com o
+  // app bloqueado (ou antes de se saber se está), o pedido fica guardado e é atendido assim que
+  // a senha certa entra.
+  const rotaPedida = useRef<Rota | null>(null);
+  const abertoAgora = useRef(aberto);
+  useLayoutEffect(() => {
+    abertoAgora.current = aberto;
+  });
+  useEffect(
+    () =>
+      window.jobhunter.aoNavegar((rota) => {
+        if (!ROTAS.includes(rota)) return;
+        if (abertoAgora.current) navegar(rota);
+        else rotaPedida.current = rota;
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (!aberto || rotaPedida.current === null) return;
+    navegar(rotaPedida.current);
+    rotaPedida.current = null;
+  }, [aberto]);
+
+  // Um arquivo solto fora da área de envio não deve fazer nada (o padrão seria abri-lo na janela).
+  useEffect(() => {
+    const recusar = (evento: DragEvent) => {
+      if (evento.defaultPrevented) return;
+      evento.preventDefault();
+      if (evento.dataTransfer) evento.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', recusar);
+    window.addEventListener('drop', recusar);
+    return () => {
+      window.removeEventListener('dragover', recusar);
+      window.removeEventListener('drop', recusar);
+    };
+  }, []);
+
+  if (acesso === undefined) {
+    return semResposta ? (
+      <TelaCheia>
+        <div className="w-full max-w-lg text-left">
+          <AvisoDeErro mensagem="O JobHunter não conseguiu abrir." aoTentarDeNovo={consultarAcesso} />
+        </div>
+      </TelaCheia>
+    ) : (
+      <TelaCheia>
+        <p role="status" className="flex items-center gap-2 text-sm text-texto-suave">
+          <LoaderCircle size={16} className="animate-spin text-destaque" aria-hidden="true" />
+          Abrindo…
+        </p>
+      </TelaCheia>
+    );
+  }
+
+  if (bloqueado) {
+    return <Bloqueio estado={acesso} aoDesbloquear={() => setAcesso({ ...acesso, bloqueado: false, esperaAte: null })} />;
+  }
+
+  return <AppAberto acesso={acesso} definirAcesso={setAcesso} />;
 }
 
 export function App() {

@@ -40,6 +40,9 @@
   --color-destaque-suave: #f0fdfa;
   --color-destaque-borda: #99f6e4;
   --color-sobre-destaque: #ffffff;
+  /* Botão principal desativado: no tema claro, o mesmo aspecto que o destaque a meia transparência. */
+  --color-destaque-inativo: #87bab6;
+  --color-sobre-destaque-inativo: #ffffff;
 
   --color-sucesso: #15803d;
   --color-sucesso-suave: #f0fdf4;
@@ -106,6 +109,9 @@
     --color-destaque-suave: #12343c;
     --color-destaque-borda: #1d5a5c;
     --color-sobre-destaque: #042f2e;
+    /* Fundo apagado com rótulo claro: 5,3:1, para o botão desativado continuar legível. */
+    --color-destaque-inativo: #1d5a5c;
+    --color-sobre-destaque-inativo: #cbd5e1;
 
     --color-sucesso: #4ade80;
     --color-sucesso-suave: #16352f;

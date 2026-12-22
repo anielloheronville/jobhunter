@@ -21,6 +21,7 @@ The app's interface is in Brazilian Portuguese, and it searches Brazilian job pl
 - **Keeps your search organized:** save, mark as applied, ignore, and filter by status, work model, platform and minimum match.
 - **LinkedIn shortcut:** opens the job search for your role in the browser. The app collects nothing from LinkedIn.
 - **Works in the background:** it lives in the icon next to the clock and can start with Windows. Notifications have quiet hours.
+- **Optional password to open the app:** kept only on this computer, it is asked for when the app starts, after its window is closed and when Windows is locked. You create, change or remove the password in Configurações (Settings).
 
 JobHunter does not apply for you. For each job it opens the original page, and you apply there.
 
@@ -31,6 +32,7 @@ JobHunter does not apply for you. For each job it opens the original page, and y
 - What leaves the computer are the **roles you are looking for**, sent as search terms to Gupy and Vagas.com, just like a search made on the site.
 - The course and LinkedIn shortcuts open your browser with the search already filled in: only when you click, the skill name goes to the site you chose (Google, YouTube, Coursera or Udemy) and the role goes to LinkedIn.
 - The match is computed by fixed rules, inside the app, from a skills dictionary. No AI and no external service are involved in the score.
+- The optional app password is kept only on this computer, never as plain text. It **keeps the app from being opened but does not encrypt the files**: anyone who knows where they are stored can still read the data outside JobHunter. A forgotten password cannot be recovered; the way out is to erase the app's data and start over.
 
 ## How to install
 

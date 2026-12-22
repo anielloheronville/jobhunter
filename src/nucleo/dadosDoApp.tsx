@@ -2,7 +2,7 @@
 // topo do app, e compartilhados por contexto.
 
 import { createContext, useContext } from 'react';
-import type { Configuracoes, EstadoBusca, ResumoGeral } from '../../core/dominio.ts';
+import type { Configuracoes, EstadoBusca, EstadoDoAcesso, ResumoGeral } from '../../core/dominio.ts';
 import type { Consulta } from './useConsulta.ts';
 
 export interface DadosDoApp {
@@ -15,6 +15,10 @@ export interface DadosDoApp {
   iniciarBusca: () => void;
   /** `true` entre o clique em "Buscar agora" e a confirmação de que a busca começou. */
   iniciandoBusca: boolean;
+  /** Situação da senha do app. Aqui o app está sempre aberto; interessa saber se há senha. */
+  acesso: EstadoDoAcesso;
+  /** Troca a situação em uso pela resposta de `definirSenha` ou `removerSenha`. */
+  definirAcesso: (acesso: EstadoDoAcesso) => void;
 }
 
 const Contexto = createContext<DadosDoApp | null>(null);

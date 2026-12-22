@@ -292,6 +292,46 @@ export const COMO_ENCERRAR_E_ABRIR_DE_NOVO =
   'Clique com o botão direito no ícone do JobHunter, perto do relógio do Windows, e escolha "Sair". Se o ícone não aparecer, clique na seta ao lado do relógio. Depois abra o app de novo.';
 
 // ---------------------------------------------------------------------------
+// Senha do app
+// ---------------------------------------------------------------------------
+
+/**
+ * Tamanhos aceitos para a senha e para a dica. São os mesmos limites aplicados pelo processo
+ * principal ao gravar; a interface os repete para avisar antes de a pessoa enviar.
+ */
+export const LIMITES_DA_SENHA = { minimo: 6, maximo: 128, dica: 80 } as const;
+
+/**
+ * O que a senha faz e o que ela não faz, dito do mesmo jeito em todo lugar onde ela é criada.
+ * A senha tranca a porta do app; os arquivos de dados continuam legíveis para quem os abrir
+ * por fora, e isso precisa estar escrito para ninguém contar com uma proteção que não existe.
+ */
+export const SOBRE_A_SENHA = {
+  oQueFaz: 'A senha impede que outra pessoa abra o JobHunter neste computador.',
+  oQueNaoFaz:
+    'A senha não criptografa os arquivos do app: quem souber onde eles ficam guardados neste computador ainda consegue ler os dados por fora do JobHunter.',
+  semRecuperacao:
+    'Não há como recuperar uma senha esquecida. Nesse caso, o único caminho é apagar os dados do app neste computador e começar de novo.',
+  /** Confirmação de que a senha foi criada, nas Configurações e no assistente de primeiro uso. */
+  criada: 'Senha criada. O JobHunter vai pedir a senha sempre que for aberto.',
+} as const;
+
+/** Tempo que falta em uma contagem regressiva: "27 segundos", "1 min 05 s", "15 min 00 s". */
+export function tempoRestante(ms: number): string {
+  const segundos = Math.max(0, Math.ceil(ms / 1000));
+  if (segundos < 60) return segundos === 1 ? '1 segundo' : `${segundos} segundos`;
+  return `${Math.floor(segundos / 60)} min ${String(segundos % 60).padStart(2, '0')} s`;
+}
+
+/** O mesmo tempo dito uma vez só, para leitores de tela: "30 segundos", "2 minutos". */
+export function tempoDeEspera(ms: number): string {
+  const segundos = Math.max(1, Math.ceil(ms / 1000));
+  if (segundos < 60) return segundos === 1 ? '1 segundo' : `${segundos} segundos`;
+  const minutos = Math.ceil(segundos / 60);
+  return minutos === 1 ? '1 minuto' : `${minutos} minutos`;
+}
+
+// ---------------------------------------------------------------------------
 // Vagas
 // ---------------------------------------------------------------------------
 

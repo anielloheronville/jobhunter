@@ -203,6 +203,43 @@ export interface Configuracoes {
 }
 
 // ---------------------------------------------------------------------------
+// Senha do app
+// ---------------------------------------------------------------------------
+
+/**
+ * Situação da senha local, opcional, que impede abrir o app neste computador. Não existe conta
+ * nem servidor, e a senha não criptografa os arquivos de dados.
+ */
+export interface EstadoDoAcesso {
+  temSenha: boolean;
+  /** `true` enquanto o app espera a senha: só a tela de bloqueio é atendida. */
+  bloqueado: boolean;
+  /** Dica escolhida por quem criou a senha; `null` quando não há. */
+  dica: string | null;
+  /**
+   * Data e hora (ISO) até quando as tentativas ficam em pausa, depois de vários erros seguidos;
+   * `null` quando não há pausa.
+   */
+  esperaAte: string | null;
+}
+
+export interface ResultadoDoDesbloqueio {
+  ok: boolean;
+  /** Preenchido quando a tentativa errada abriu uma pausa (ou quando já havia uma). */
+  esperaAte: string | null;
+  /** Quantas tentativas erradas ainda cabem antes de uma pausa. */
+  tentativasRestantes: number;
+}
+
+export interface NovaSenha {
+  nova: string;
+  /** Lembrete opcional, mostrado na tela de bloqueio a quem pedir. */
+  dica?: string | null;
+  /** Senha em uso. Obrigatória quando já existe uma. */
+  atual?: string;
+}
+
+// ---------------------------------------------------------------------------
 // Estado das buscas e visão geral
 // ---------------------------------------------------------------------------
 
