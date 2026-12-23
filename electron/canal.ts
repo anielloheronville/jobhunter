@@ -8,6 +8,7 @@ import type { Acesso } from '../core/acesso.ts';
 import type { EstadoDoAcesso } from '../core/dominio.ts';
 import { FUNCOES_PERMITIDAS } from './api.ts';
 import type { FuncaoDaApi } from './api.ts';
+import type { FuncoesDeAtualizacao } from './atualizacao.ts';
 
 /** Uma função da API como o canal a enxerga: os argumentos chegam da interface sem tipo garantido. */
 export type Chamada = (...parametros: unknown[]) => Promise<unknown>;
@@ -131,20 +132,25 @@ export function funcoesDeAcesso({ acesso, trava, apagarTudoERecomecar }: Depende
 
 type FuncoesDeAcesso = ReturnType<typeof funcoesDeAcesso>;
 
-/** O que o motor precisa atender: todas as funções da API que não são as de acesso. */
-type FuncoesDoMotor = Record<Exclude<FuncaoDaApi, keyof FuncoesDeAcesso>, (...parametros: never[]) => Promise<unknown>>;
+/** O que não é do motor: as funções da senha e as da atualização do app. */
+type FuncoesDoApp = FuncoesDeAcesso & FuncoesDeAtualizacao;
+
+/** O que o motor precisa atender: todas as outras funções da API. */
+type FuncoesDoMotor = Record<Exclude<FuncaoDaApi, keyof FuncoesDoApp>, (...parametros: never[]) => Promise<unknown>>;
 
 // --- O canal de chamadas ---------------------------------------------------------
 
 /**
- * Uma tabela só com tudo o que a interface pode chamar: as funções do motor e as de acesso. Só
- * entram os nomes da lista de funções permitidas; o que mais existir nos dois objetos fica de fora.
+ * Uma tabela só com tudo o que a interface pode chamar: as funções do motor, as de acesso e as de
+ * atualização. Só entram os nomes da lista de funções permitidas; o que mais existir nos objetos
+ * fica de fora.
  */
-export function montarTabela(motor: FuncoesDoMotor, deAcesso: FuncoesDeAcesso): Map<string, Chamada> {
-  const ehDeAcesso = (nome: FuncaoDaApi): nome is keyof FuncoesDeAcesso => Object.hasOwn(deAcesso, nome);
+export function montarTabela(motor: FuncoesDoMotor, deAcesso: FuncoesDeAcesso, deAtualizacao: FuncoesDeAtualizacao): Map<string, Chamada> {
+  const doApp: FuncoesDoApp = { ...deAcesso, ...deAtualizacao };
+  const ehDoApp = (nome: FuncaoDaApi): nome is keyof FuncoesDoApp => Object.hasOwn(doApp, nome);
   const tabela = new Map<string, Chamada>();
   for (const nome of FUNCOES_PERMITIDAS) {
-    tabela.set(nome, (ehDeAcesso(nome) ? deAcesso[nome] : motor[nome]) as Chamada);
+    tabela.set(nome, (ehDoApp(nome) ? doApp[nome] : motor[nome]) as Chamada);
   }
   return tabela;
 }

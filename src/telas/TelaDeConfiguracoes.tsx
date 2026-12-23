@@ -1,5 +1,5 @@
 // Configurações: frequência das buscas, alertas, início com o Windows, encerramento do app, a
-// senha do app e a seção "Sobre". Cada mudança é salva na hora; não existe botão de salvar. A
+// senha do app, as atualizações e a seção "Sobre". Cada mudança é salva na hora; não existe botão de salvar. A
 // exceção é a senha, que tem botões próprios (ver SenhaDoApp.tsx).
 
 import { Check, ExternalLink, HeartHandshake, LoaderCircle, LockKeyhole, MousePointerClick, Power } from 'lucide-react';
@@ -17,6 +17,7 @@ import { useDadosDoApp } from '../nucleo/dadosDoApp.tsx';
 import { registrarPendencia } from '../nucleo/pendencias.ts';
 import { useTelaPronta } from '../nucleo/prontidao.tsx';
 import { LISTA_DE_PLATAFORMAS, PLATAFORMAS } from '../textos.ts';
+import { SecaoDeAtualizacoes } from './AtualizacoesDoApp.tsx';
 import { SecaoDaSenha } from './SenhaDoApp.tsx';
 
 type Mudancas = Partial<Configuracoes>;
@@ -260,7 +261,7 @@ export function TelaDeConfiguracoes() {
 
             <LinhaDeAjuste
               titulo="Notificações do Windows"
-              descricao="Um aviso no canto da tela quando uma busca encontra vagas compatíveis. Desligado, os alertas continuam sendo registrados no app."
+              descricao="Um aviso no canto da tela quando uma busca encontra vagas compatíveis ou quando há uma versão nova pronta. Desligado, tudo continua aparecendo dentro do app."
               idDoTitulo={`${id}-notificacoes`}
               idDaDescricao={`${id}-notificacoes-ajuda`}
             >
@@ -367,6 +368,11 @@ export function TelaDeConfiguracoes() {
 
         <SecaoDaSenha buscaManual={buscaManual} />
 
+        <SecaoDeAtualizacoes
+          atualizarSozinho={valores.atualizarSozinho}
+          aoMudar={(atualizarSozinho) => salvar({ atualizarSozinho })}
+        />
+
         <Secao titulo="Sobre o JobHunter">
           <Cartao>
             <ul className="divide-y divide-borda">
@@ -378,7 +384,8 @@ export function TelaDeConfiguracoes() {
               <ItemDoSobre icone={LockKeyhole} titulo="Seus dados ficam neste computador">
                 Currículo, vagas e histórico são guardados só aqui: o JobHunter não tem servidor próprio nem conta de
                 usuário. Para buscar vagas, ele envia apenas os cargos que você informou às plataformas ligadas em Vagas em
-                Vista. O texto das vagas que você cola em “Analisar uma vaga” também fica só aqui.
+                Vista. O texto das vagas que você cola em “Analisar uma vaga” também fica só aqui. Para se manter atualizado, ele
+                consulta a página do projeto no GitHub, sem enviar nenhum dado seu.
               </ItemDoSobre>
               <ItemDoSobre icone={ExternalLink} titulo="Outros sites, só no seu navegador">
                 Os atalhos de Vagas em Vista (LinkedIn, Indeed, Catho e outros) abrem a busca do site no navegador, com a sua

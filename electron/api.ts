@@ -10,6 +10,7 @@ import type {
   Configuracoes,
   Curriculo,
   EstadoBusca,
+  EstadoDaAtualizacao,
   EstadoDoAcesso,
   FiltroDeVagas,
   FonteDeCursos,
@@ -101,6 +102,20 @@ export interface ApiJobHunter {
   /** Encerra o app e o abre de novo. É o que resolve quando algo deixa de responder. */
   reiniciarApp(): Promise<void>;
 
+  // Atualização do app
+  estadoDaAtualizacao(): Promise<EstadoDaAtualizacao>;
+  /**
+   * Procura uma versão nova agora e devolve o resultado da consulta. Com "Atualizar sozinho"
+   * ligado, o download começa em seguida; o andamento chega por `aoMudar`.
+   */
+  procurarAtualizacao(): Promise<EstadoDaAtualizacao>;
+  /** Começa a baixar a versão encontrada. O andamento chega por `aoMudar`. */
+  baixarAtualizacao(): Promise<EstadoDaAtualizacao>;
+  /** Encerra o app, instala a versão já baixada e abre o app de novo. */
+  instalarAtualizacao(): Promise<EstadoDaAtualizacao>;
+  /** Abre no navegador a página do GitHub com as versões e o que mudou em cada uma. */
+  abrirPaginaDasVersoes(): Promise<boolean>;
+
   // Senha do app (local e opcional: impede abrir o app, não criptografa os arquivos)
   /** Com o app bloqueado, só esta função, `desbloquear` e `apagarTudoERecomecar` são atendidas. */
   estadoDoAcesso(): Promise<EstadoDoAcesso>;
@@ -165,6 +180,11 @@ export const FUNCOES_PERMITIDAS = [
   'salvarConfiguracoes',
   'encerrarApp',
   'reiniciarApp',
+  'estadoDaAtualizacao',
+  'procurarAtualizacao',
+  'baixarAtualizacao',
+  'instalarAtualizacao',
+  'abrirPaginaDasVersoes',
   'estadoDoAcesso',
   'desbloquear',
   'definirSenha',

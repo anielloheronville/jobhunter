@@ -6,7 +6,7 @@ App gratuito para Windows que procura vagas por você, compara cada uma com o se
 
 Feito para quem está em busca de recolocação: você carrega o currículo, diz quais cargos procura e o JobHunter passa a buscar sozinho, em segundo plano. Para cada vaga ele mostra o percentual de match e o que falta no seu currículo.
 
-> **Situação:** versão de teste. A mais recente é a 0.1.1, na página de [Releases](https://github.com/anielloheronville/jobhunter/releases), marcada como pré-lançamento. O app ainda foi pouco usado fora do ambiente de desenvolvimento; se algo falhar, conte em [Issues](https://github.com/anielloheronville/jobhunter/issues), sem colar o currículo nem dados pessoais.
+> **Situação:** versão de teste. A mais recente é a 0.1.2, na página de [Releases](https://github.com/anielloheronville/jobhunter/releases), marcada como pré-lançamento. O app ainda foi pouco usado fora do ambiente de desenvolvimento; se algo falhar, conte em [Issues](https://github.com/anielloheronville/jobhunter/issues), sem colar o currículo nem dados pessoais.
 
 ## O que ele faz
 
@@ -21,6 +21,7 @@ Feito para quem está em busca de recolocação: você carrega o currículo, diz
 - **Atalhos para outros sites:** você escolhe o cargo e o app abre a busca no seu navegador, com a sua própria conta, no LinkedIn, Indeed, Catho, InfoJobs, Google, Trampos, Remotar ou GeekHunter. No SINE e no CIEE ele abre a página de vagas, e o cargo é digitado lá. O app não lê nada desses sites.
 - **Analisar uma vaga:** encontrou uma vaga em outro lugar? Copie o texto do anúncio, cole no app e veja o match e o que falta, como nas vagas que ele mesmo encontra.
 - **Trabalha em segundo plano:** fica no ícone perto do relógio e pode iniciar junto com o Windows. Há horário de silêncio para as notificações.
+- **Atualiza-se sozinho:** quando sai uma versão nova, o app baixa e avisa; você reinicia na hora ou deixa para depois. Dá para desligar em Configurações.
 - **Senha para abrir o app (opcional):** guardada só neste computador, é pedida ao abrir o app, depois que a janela é fechada e quando a tela do Windows é bloqueada. Você cria, troca ou remove a senha em Configurações.
 
 O JobHunter não se candidata por você. Cada vaga mostra de que site veio e abre a página original, e a candidatura é feita lá.
@@ -31,6 +32,7 @@ O JobHunter não se candidata por você. Cada vaga mostra de que site veio e abr
 - O app **não envia o currículo a lugar nenhum** e não tem telemetria.
 - O que sai do computador são os **cargos que você procura**, enviados como termo de busca aos sites que estiverem ligados entre Gupy, Vagas.com, Sólides Vagas, Empregos.com.br e Himalayas, do mesmo jeito que uma pesquisa feita no site.
 - Quando uma versão nova do app traz mais um site de vagas, ele **começa desligado** para quem já usava o app: os seus cargos só vão para ele se você ligar.
+- Para se atualizar, o app consulta a **página deste projeto no GitHub** algumas vezes por dia. Nenhum dado seu nem identificação do computador é enviado; como em qualquer site, o GitHub vê o endereço de internet (IP) de quem consulta. Em Configurações você pode desligar isso e verificar só quando quiser.
 - Os atalhos de cursos e de outros sites de vagas abrem o seu navegador com a pesquisa pronta: só quando você clica, o nome da competência ou o cargo vai para o site escolhido.
 - O texto que você cola em "Analisar uma vaga" fica só no seu computador. Se você informar o link do anúncio, o app não o acessa: ele serve para você abrir a página depois.
 - O app **não pede a sua conta do LinkedIn** nem de nenhum outro site. O LinkedIn não oferece a busca de vagas a outros aplicativos e pode restringir a conta de quem usa uma ferramenta automática.
@@ -47,7 +49,7 @@ O JobHunter não se candidata por você. Cada vaga mostra de que site veio e abr
 
 **Sobre o aviso do Windows.** O instalador ainda não tem assinatura digital. Por isso o Windows pode mostrar a tela "O Windows protegeu o computador". Para continuar, clique em **Mais informações** e depois em **Executar assim mesmo**. Baixe o instalador somente da página de Releases deste repositório.
 
-**Para atualizar,** baixe a versão nova e instale por cima. Seus dados são mantidos.
+**Para atualizar,** a partir da versão 0.1.2 o app baixa a versão nova sozinho e mostra o botão **Reiniciar e atualizar**. Um clique instala e abre o app de novo, em menos de um minuto; sem o clique, nada é instalado. Quem usa a 0.1.0 ou a 0.1.1 precisa baixar o instalador mais uma vez e instalar por cima. Nos dois casos, seus dados são mantidos.
 
 **Para encerrar,** clique com o botão direito no ícone do JobHunter perto do relógio e escolha **Sair**. Fechar a janela só esconde o app, para as buscas continuarem.
 
@@ -74,6 +76,7 @@ Ele lê somente o que os sites publicam sem login, em ritmo baixo: uma requisiç
 - **Coleta:** `fetch` com fila por site, intervalos e suspensão automática · `node-html-parser`
 - **Testes:** `node --test`, com o Node executando TypeScript direto
 - **Instalador:** `electron-builder` (NSIS, um clique, sem administrador)
+- **Atualização:** `electron-updater`, a partir das Releases deste repositório
 
 ## Desenvolvimento local
 

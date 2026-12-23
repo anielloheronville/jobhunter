@@ -32,12 +32,16 @@ import { criarDicionario } from '../core/match/dicionario.ts';
 import type { DadosDoDicionario } from '../core/match/dicionario.ts';
 import { criarMotor } from '../core/motor.ts';
 import type { Motor } from '../core/motor.ts';
+import { emHorarioDeSilencio } from '../core/servicos/agendador.ts';
 import dadosDoDicionario from '../dados/competencias.json';
 import { CANAL_DE_CHAMADA, CANAL_DE_MUDANCA, CANAL_DE_NAVEGACAO } from './api.ts';
+import { criarAtualizador, funcoesDeAtualizacao } from './atualizacao.ts';
+import type { Atualizador, FonteDeVersoes } from './atualizacao.ts';
 import { criarAtendente, criarTrava, funcoesDeAcesso, montarTabela } from './canal.ts';
 import type { Trava } from './canal.ts';
-import { criarRegistroDeNotificacoes, textoDoAvisoDeVagas } from './notificacoes.ts';
-import type { TextoDeNotificacao } from './notificacoes.ts';
+import { criarFonteDeVersoes } from './fonteDeVersoes.ts';
+import { criarRegistroDeNotificacoes, horaDeAvisarDaVersao, textoDoAvisoDeAtualizacao, textoDoAvisoDeVagas } from './notificacoes.ts';
+import type { AvisoDeVersao, TextoDeNotificacao } from './notificacoes.ts';
 import { emRoteiroDeTeste, executarRoteiroSePedido, prepararReinicioEmRoteiro, prepararRoteiroDeTeste } from './roteiroDeTeste.ts';
 
 const ID_DO_APP = 'app.jobhunter.desktop';
@@ -85,6 +89,7 @@ let banco: Banco | null = null;
 let repositorio: Repositorio | null = null;
 let motor: Motor | null = null;
 let acesso: Acesso | null = null;
+let atualizador: Atualizador | null = null;
 /**
  * Guarda o estado "bloqueado": `true` enquanto o app espera a senha. O estado mora só aqui, no
  * processo principal: a interface pergunta e mostra a tela de bloqueio, mas quem recusa as
@@ -165,7 +170,8 @@ function criarJanela(): BrowserWindow {
       sandbox: true,
       devTools: !app.isPackaged,
       // O corretor ortográfico do Chromium pode baixar dicionários de um servidor externo;
-      // desligado, o app só faz as conexões que a pessoa conhece (as plataformas de vagas).
+      // desligado, o app só faz as conexões que a pessoa conhece (as plataformas de vagas e a
+      // página de versões no GitHub).
       spellcheck: false,
     },
   });
@@ -279,8 +285,25 @@ function criarBandeja(): void {
     return;
   }
   bandeja = new Tray(icone.resize({ width: 16, height: 16 }));
+  definirMenuDaBandeja();
+  bandeja.on('click', () => mostrarJanela());
+  void atualizarBandeja();
+}
+
+/** Com uma versão nova pronta, o menu do ícone também leva a ela. */
+let menuOfereceAtualizacao: boolean | null = null;
+
+function definirMenuDaBandeja(): void {
+  const oferecer = atualizador?.estado().situacao === 'pronta';
+  if (!bandeja || oferecer === menuOfereceAtualizacao) return;
+  menuOfereceAtualizacao = oferecer;
+  // Leva ao botão da janela, em vez de instalar daqui: é lá que o app avisa do que não foi salvo.
+  const deAtualizacao: MenuItemConstructorOptions[] = oferecer
+    ? [{ label: 'Atualização pronta…', click: () => mostrarJanela('configuracoes') }, { type: 'separator' }]
+    : [];
   bandeja.setContextMenu(
     Menu.buildFromTemplate([
+      ...deAtualizacao,
       { label: 'Abrir o JobHunter', click: () => mostrarJanela() },
       { label: 'Ver alertas', click: () => mostrarJanela('alertas') },
       { label: 'Buscar vagas agora', click: buscarPelaBandeja },
@@ -288,8 +311,6 @@ function criarBandeja(): void {
       { label: 'Sair', click: sair },
     ]),
   );
-  bandeja.on('click', () => mostrarJanela());
-  void atualizarBandeja();
 }
 
 /**
@@ -306,7 +327,9 @@ function mostrarNotificacao(texto: TextoDeNotificacao, rota?: Rota, mostraDados 
   if (!Notification.isSupported()) return;
 
   const notificacao = new Notification(texto);
-  rotaDaNotificacao = rota;
+  // Os avisos que ficam na central de notificações abrem todos a mesma tela: um aviso sem tela
+  // própria não muda a dos que já estavam lá.
+  if (rota) rotaDaNotificacao = rota;
   // O evento "close" não solta a notificação: no Windows ele também vem quando o aviso só saiu
   // da tela e foi para a central de notificações, de onde ainda precisa poder ser recolhido.
   notificacoesEmitidas.guardar(notificacao, mostraDados);
@@ -340,6 +363,52 @@ async function avisarQueContinuaAberto(): Promise<void> {
     }, 'inicio');
   } catch (erro) {
     console.error('Não foi possível mostrar o aviso da bandeja:', erro);
+  }
+}
+
+/** Documento com o último aviso de versão nova (`AvisoDeVersao`). */
+const CHAVE_DO_AVISO_DE_VERSAO = 'avisoDeVersao';
+
+/** Documento com a versão que a pessoa mandou instalar, até ela ser vista funcionando. */
+const CHAVE_DA_INSTALACAO = 'instalacaoPedida';
+
+/**
+ * Avisa que há uma versão pronta para instalar e lembra dela de vez em quando. Chamada também pela
+ * agenda: um aviso que cairia no horário de silêncio sai quando ele termina. Clicar abre a janela,
+ * que mostra o cartão da atualização em qualquer tela.
+ */
+async function avisarVersaoPronta(): Promise<void> {
+  const { situacao, versaoNova } = atualizador?.estado() ?? {};
+  if (!motor || !repositorio || situacao !== 'pronta' || !versaoNova) return;
+  try {
+    const agora = new Date();
+    if (!horaDeAvisarDaVersao(versaoNova, repositorio.lerDocumento<AvisoDeVersao>(CHAVE_DO_AVISO_DE_VERSAO), agora)) return;
+    const configuracoes = await motor.obterConfiguracoes();
+    // Com a janela na frente, a pessoa já está vendo o cartão: conta como avisada.
+    const vendo = janela?.isFocused() === true && !estaBloqueado();
+    if (!vendo && (!configuracoes.notificacoes || emHorarioDeSilencio(configuracoes, agora))) return;
+    repositorio?.gravarDocumento(CHAVE_DO_AVISO_DE_VERSAO, { versao: versaoNova, em: agora.toISOString() } satisfies AvisoDeVersao);
+    if (!vendo) mostrarNotificacao(textoDoAvisoDeAtualizacao(versaoNova));
+  } catch (erro) {
+    console.error('Não foi possível avisar da versão nova:', erro);
+  }
+}
+
+/**
+ * De onde vêm as versões novas; `null` quando o app não foi instalado. Fora da versão empacotada,
+ * JOBHUNTER_VERSOES aponta para um arquivo no formato de app-update.yml e permite testar a
+ * consulta e o download, sem instalar.
+ */
+function fonteDeVersoes(): FonteDeVersoes | null {
+  if (process.platform !== 'win32') return null;
+  const configuracaoDeTeste = app.isPackaged ? undefined : process.env.JOBHUNTER_VERSOES;
+  if (!app.isPackaged && !configuracaoDeTeste) return null;
+  try {
+    return criarFonteDeVersoes({ configuracaoDeTeste });
+  } catch (erro) {
+    // Sem poder se atualizar, o app continua servindo para todo o resto.
+    console.error('A atualização do app não está disponível:', erro);
+    return null;
   }
 }
 
@@ -423,16 +492,24 @@ function criarMotorDoApp(repositorioDoApp: Repositorio): Motor {
       if (assunto === 'alertas') void atualizarBandeja();
     },
     aoAlertar: notificar,
-    aoMudarConfiguracoes: (configuracoes) => definirInicioAutomatico(configuracoes.iniciarComWindows),
+    aoMudarConfiguracoes: (configuracoes) => {
+      definirInicioAutomatico(configuracoes.iniciarComWindows);
+      atualizador?.definirAutomatico(configuracoes.atualizarSozinho);
+    },
     encerrar: sair,
     reiniciar,
     versaoDoApp: app.getVersion(),
   });
 }
 
-function registrarCanal(motorDoApp: Motor, acessoDoApp: Acesso, travaDoApp: Trava): void {
-  // Uma tabela só com tudo o que a interface pode chamar: as funções do motor e as de acesso.
-  const tabela = montarTabela(motorDoApp, funcoesDeAcesso({ acesso: acessoDoApp, trava: travaDoApp, apagarTudoERecomecar }));
+function registrarCanal(motorDoApp: Motor, acessoDoApp: Acesso, travaDoApp: Trava, atualizadorDoApp: Atualizador): void {
+  // Uma tabela só com tudo o que a interface pode chamar: as funções do motor, as de acesso e as
+  // da atualização do app.
+  const tabela = montarTabela(
+    motorDoApp,
+    funcoesDeAcesso({ acesso: acessoDoApp, trava: travaDoApp, apagarTudoERecomecar }),
+    funcoesDeAtualizacao(atualizadorDoApp, abrirNoNavegador),
+  );
   const atender = criarAtendente({ tabela, bloqueado: travaDoApp.bloqueado, encerrado: () => recomecando });
 
   ipcMain.handle(CANAL_DE_CHAMADA, (evento: IpcMainInvokeEvent, nome: unknown, argumentos: unknown) =>
@@ -461,7 +538,20 @@ if (!app.requestSingleInstanceLock()) {
     // Com senha definida, o app sempre começa bloqueado.
     trava = criarTrava({ temSenha, aoBloquear });
     motor = criarMotorDoApp(repositorio);
-    registrarCanal(motor, acesso, trava);
+    atualizador = criarAtualizador({
+      versaoAtual: app.getVersion(),
+      fonte: fonteDeVersoes(),
+      aoMudar: () => {
+        janela?.webContents.send(CANAL_DE_MUDANCA, 'atualizacao' satisfies AssuntoDeMudanca);
+        definirMenuDaBandeja();
+      },
+      aoFicarPronta: () => void avisarVersaoPronta(),
+      memoria: {
+        ler: () => repositorio?.lerDocumento<string>(CHAVE_DA_INSTALACAO) ?? null,
+        gravar: (versao) => repositorio?.gravarDocumento(CHAVE_DA_INSTALACAO, versao),
+      },
+    });
+    registrarCanal(motor, acesso, trava, atualizador);
     definirMenu();
     criarBandeja();
     janela = criarJanela();
@@ -479,7 +569,12 @@ if (!app.requestSingleInstanceLock()) {
     powerMonitor.on('lock-screen', bloquear);
 
     // As buscas automáticas não dependem da janela nem da senha: continuam com o app bloqueado.
-    const verificar = () => void motor?.verificarAgenda().catch((erro) => console.error('Falha ao verificar a agenda:', erro));
+    const verificar = () => {
+      void motor?.verificarAgenda().catch((erro) => console.error('Falha ao verificar a agenda:', erro));
+      void atualizador?.verificarAgenda();
+      void avisarVersaoPronta();
+    };
+    void motor.obterConfiguracoes().then(({ atualizarSozinho }) => atualizador?.definirAutomatico(atualizarSozinho));
     verificar();
     agenda = setInterval(verificar, INTERVALO_DA_AGENDA_MS);
 

@@ -132,6 +132,7 @@ export const CONFIGURACOES_PADRAO: Configuracoes = {
   iniciarComWindows: false,
   primeiroUsoConcluido: false,
   avisoDaBandejaMostrado: false,
+  atualizarSozinho: true,
 };
 
 interface CurriculoGuardado {
@@ -1206,6 +1207,7 @@ export function criarMotor(dependencias: DependenciasDoMotor) {
         primeiroUsoConcluido: typeof m.primeiroUsoConcluido === 'boolean' ? m.primeiroUsoConcluido : atual.primeiroUsoConcluido,
         avisoDaBandejaMostrado:
           typeof m.avisoDaBandejaMostrado === 'boolean' ? m.avisoDaBandejaMostrado : atual.avisoDaBandejaMostrado,
+        atualizarSozinho: typeof m.atualizarSozinho === 'boolean' ? m.atualizarSozinho : atual.atualizarSozinho,
       };
       repo.gravarDocumento('configuracoes', nova);
       dependencias.aoMudarConfiguracoes?.(nova);

@@ -2,12 +2,14 @@
 // topo do app, e compartilhados por contexto.
 
 import { createContext, useContext } from 'react';
-import type { Configuracoes, EstadoBusca, EstadoDoAcesso, ResumoGeral } from '../../core/dominio.ts';
+import type { Configuracoes, EstadoBusca, EstadoDaAtualizacao, EstadoDoAcesso, ResumoGeral } from '../../core/dominio.ts';
 import type { Consulta } from './useConsulta.ts';
 
 export interface DadosDoApp {
   resumo: Consulta<ResumoGeral>;
   busca: Consulta<EstadoBusca>;
+  /** Versão em uso e o andamento da versão nova, quando há uma. */
+  atualizacao: Consulta<EstadoDaAtualizacao>;
   configuracoes: Configuracoes;
   /** Troca as configurações em uso pela resposta de `salvarConfiguracoes`. */
   definirConfiguracoes: (configuracoes: Configuracoes) => void;

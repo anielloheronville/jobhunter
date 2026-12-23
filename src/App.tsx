@@ -232,6 +232,7 @@ function Aplicativo({ endereco, configuracoes, definirConfiguracoes, acesso, def
     ['vagas', 'alertas', 'curriculo', 'perfil', 'busca', 'configuracoes'],
   );
   const busca = useConsulta(() => window.jobhunter.estadoDaBusca(), ['busca', 'perfil', 'configuracoes']);
+  const atualizacao = useConsulta(() => window.jobhunter.estadoDaAtualizacao(), ['atualizacao']);
   const [iniciandoBusca, setIniciandoBusca] = useState(false);
 
   // `iniciarBusca` é chamada de vários lugares (inclusive de avisos antigos na tela); por
@@ -294,8 +295,8 @@ function Aplicativo({ endereco, configuracoes, definirConfiguracoes, acesso, def
   }, [estadoDaBusca, avisar]);
 
   const dados = useMemo<DadosDoApp>(
-    () => ({ resumo, busca, configuracoes, definirConfiguracoes, iniciarBusca, iniciandoBusca, acesso, definirAcesso }),
-    [resumo, busca, configuracoes, definirConfiguracoes, iniciarBusca, iniciandoBusca, acesso, definirAcesso],
+    () => ({ resumo, busca, atualizacao, configuracoes, definirConfiguracoes, iniciarBusca, iniciandoBusca, acesso, definirAcesso }),
+    [resumo, busca, atualizacao, configuracoes, definirConfiguracoes, iniciarBusca, iniciandoBusca, acesso, definirAcesso],
   );
 
   const conteudo = useRef<HTMLElement>(null);

@@ -1,5 +1,5 @@
 // Barra lateral fixa: marca, navegação entre as telas (com o botão de bloquear, quando o app
-// tem senha) e, no rodapé, o estado das buscas.
+// tem senha) e, no rodapé, a versão nova pronta para instalar, quando há uma, e o estado das buscas.
 
 import {
   Bell,
@@ -13,6 +13,7 @@ import {
   Lock,
   Radar,
   RefreshCw,
+  RotateCw,
   Settings,
   Target,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Rota } from '../../core/dominio.ts';
 import { bloquearApp } from '../nucleo/acesso.ts';
+import { useInstalarAtualizacao } from '../nucleo/atualizacao.ts';
 import { useAvisar } from '../nucleo/avisos.tsx';
 import { useDadosDoApp } from '../nucleo/dadosDoApp.tsx';
 import { enderecoDe } from '../nucleo/rotas.ts';
@@ -47,7 +49,7 @@ const MEU_PERFIL: ItemDeNavegacao[] = [
 
 const AJUSTES: ItemDeNavegacao[] = [{ rota: 'configuracoes', rotulo: 'Configurações', icone: Settings }];
 
-/** Marca do app: usada na barra lateral e no assistente de primeiro uso. */
+/** Marca do app, com a versão instalada: na barra lateral, na tela de senha, no primeiro uso e na abertura. */
 export function Marca({ tamanho = 'm' }: { tamanho?: 'm' | 'g' }) {
   const grande = tamanho === 'g';
   return (
@@ -59,8 +61,15 @@ export function Marca({ tamanho = 'm' }: { tamanho?: 'm' | 'g' }) {
       >
         <Radar size={grande ? 24 : 18} aria-hidden="true" />
       </span>
-      <span className={`font-titulo font-semibold tracking-tight text-texto ${grande ? 'text-2xl' : 'text-base'}`}>
-        JobHunter
+      <span className="text-left">
+        <span
+          className={`block font-titulo leading-tight font-semibold tracking-tight text-texto ${grande ? 'text-2xl' : 'text-base'}`}
+        >
+          JobHunter
+        </span>
+        <span className={`block leading-tight text-texto-suave tabular-nums ${grande ? 'text-xs' : 'text-[11px]'}`}>
+          Versão {__VERSAO_DO_APP__}
+        </span>
       </span>
     </span>
   );
@@ -106,19 +115,26 @@ function GrupoDeNavegacao({
   itens,
   rotaAtual,
   naoLidos,
+  compacto,
   children,
 }: {
   titulo?: string;
   itens: ItemDeNavegacao[];
   rotaAtual: Rota;
   naoLidos: number;
+  /** Em janelas baixas, esconde o título do grupo para os itens caberem. */
+  compacto: boolean;
   /** Itens a mais no fim do grupo, que não levam a uma tela (cada um em seu `<li>`). */
   children?: ReactNode;
 }) {
   return (
     <div>
       {titulo && (
-        <p className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-wider text-texto-apagado uppercase">{titulo}</p>
+        <p
+          className={`px-2.5 pb-1.5 text-[11px] font-semibold tracking-wider text-texto-apagado uppercase ${compacto ? 'baixa:sr-only' : ''}`}
+        >
+          {titulo}
+        </p>
       )}
       <ul className="space-y-0.5">
         {itens.map((item) => (
@@ -206,6 +222,39 @@ function EstadoDaBusca() {
   );
 }
 
+/** Aparece quando uma versão nova já foi baixada: reiniciar é tudo o que falta. */
+function AtualizacaoPronta() {
+  const { atualizacao } = useDadosDoApp();
+  const { instalar, instalando } = useInstalarAtualizacao();
+  const estado = atualizacao.dados;
+  const aparece = estado?.situacao === 'pronta' || estado?.situacao === 'instalando';
+
+  // A região existe sempre, para os leitores de tela anunciarem o cartão quando ele chega.
+  return (
+    <div role="status">
+      {aparece && (
+        // Em janelas baixas fica só o botão, para o cartão não esconder os itens do menu.
+        <div className="mb-3 rounded-xl border border-destaque-borda bg-destaque-suave p-3 baixa:border-0 baixa:bg-transparent baixa:p-0">
+          <p className="text-xs leading-5 font-semibold text-texto baixa:sr-only">Atualização pronta</p>
+          <p className="text-xs text-texto-suave baixa:sr-only">Versão {estado.versaoNova}</p>
+          {estado.erro && <p className="mt-1 text-xs break-words text-perigo baixa:sr-only">{estado.erro}</p>}
+          <Botao
+            variante="primario"
+            tamanho="p"
+            icone={RotateCw}
+            title={`Atualização pronta: versão ${estado.versaoNova}`}
+            className="mt-2.5 w-full baixa:mt-0"
+            carregando={instalando || estado.situacao === 'instalando'}
+            onClick={instalar}
+          >
+            Reiniciar e atualizar
+          </Botao>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Bloqueia o app na hora. Tem a aparência dos itens de navegação, mas é um botão: não leva a
  * uma tela, e a janela inteira é trocada pelo pedido de senha.
@@ -234,8 +283,11 @@ function BotaoDeBloquear() {
 }
 
 export function BarraLateral({ rotaAtual }: { rotaAtual: Rota }) {
-  const { resumo, acesso } = useDadosDoApp();
-  const naoLidos = resumo.dados?.alertasNaoLidos ?? 0;
+  const { resumo, acesso, atualizacao } = useDadosDoApp();
+  const situacao = atualizacao.dados?.situacao;
+  // Com o botão da atualização no rodapé, sobra menos altura para o menu.
+  const compacto = situacao === 'pronta' || situacao === 'instalando';
+  const comuns = { rotaAtual, naoLidos: resumo.dados?.alertasNaoLidos ?? 0, compacto };
 
   return (
     <aside className="flex w-58 shrink-0 flex-col border-r border-borda bg-lateral">
@@ -243,16 +295,20 @@ export function BarraLateral({ rotaAtual }: { rotaAtual: Rota }) {
         <Marca />
       </div>
 
-      <nav aria-label="Telas do app" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-2">
-        <GrupoDeNavegacao itens={ACOMPANHAR} rotaAtual={rotaAtual} naoLidos={naoLidos} />
-        <GrupoDeNavegacao titulo="Meu perfil" itens={MEU_PERFIL} rotaAtual={rotaAtual} naoLidos={naoLidos} />
-        <GrupoDeNavegacao titulo="Ajustes" itens={AJUSTES} rotaAtual={rotaAtual} naoLidos={naoLidos}>
+      <nav
+        aria-label="Telas do app"
+        className={`min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-2 ${compacto ? 'baixa:space-y-3' : ''}`}
+      >
+        <GrupoDeNavegacao itens={ACOMPANHAR} {...comuns} />
+        <GrupoDeNavegacao titulo="Meu perfil" itens={MEU_PERFIL} {...comuns} />
+        <GrupoDeNavegacao titulo="Ajustes" itens={AJUSTES} {...comuns}>
           {/* Só existe o que bloquear quando há senha. */}
           {acesso.temSenha && <BotaoDeBloquear />}
         </GrupoDeNavegacao>
       </nav>
 
       <div className="shrink-0 p-3">
+        <AtualizacaoPronta />
         <EstadoDaBusca />
       </div>
     </aside>

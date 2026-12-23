@@ -236,6 +236,44 @@ export interface Configuracoes {
    * que ele continua funcionando no ícone perto do relógio.
    */
   avisoDaBandejaMostrado: boolean;
+  /**
+   * O app procura e baixa sozinho as versões novas publicadas no GitHub. Desligado, só faz isso
+   * quando a pessoa pede.
+   */
+  atualizarSozinho: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Atualização do app
+// ---------------------------------------------------------------------------
+
+/**
+ * "indisponivel": o app não foi instalado (desenvolvimento). "sem-consulta": ainda não procurou.
+ * "disponivel": há uma versão nova por baixar. "pronta": baixada e conferida, falta instalar.
+ */
+export type SituacaoDaAtualizacao =
+  | 'indisponivel'
+  | 'sem-consulta'
+  | 'procurando'
+  | 'em-dia'
+  | 'disponivel'
+  | 'baixando'
+  | 'pronta'
+  | 'instalando';
+
+export interface EstadoDaAtualizacao {
+  situacao: SituacaoDaAtualizacao;
+  versaoAtual: string;
+  /** Versão nova encontrada; `null` quando não há. */
+  versaoNova: string | null;
+  /** Tamanho do instalador da versão nova, em bytes; `null` quando não se sabe. */
+  tamanho: number | null;
+  /** De 0 a 100 durante o download; `null` no resto do tempo. */
+  progresso: number | null;
+  /** Data e hora (ISO) da última consulta que teve resposta. */
+  consultadaEm: string | null;
+  /** O que impediu a última consulta, download ou instalação, em linguagem simples. */
+  erro: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -339,7 +377,7 @@ export interface ResumoGeral {
   fontesNovas: PlataformaDeBusca[];
 }
 
-export type AssuntoDeMudanca = 'vagas' | 'alertas' | 'busca' | 'curriculo' | 'perfil' | 'configuracoes';
+export type AssuntoDeMudanca = 'vagas' | 'alertas' | 'busca' | 'curriculo' | 'perfil' | 'configuracoes' | 'atualizacao';
 
 /** Telas do app, usadas na navegação (endereço "#/<rota>"). */
 export type Rota = 'inicio' | 'alertas' | 'vagas' | 'gaps' | 'curriculo' | 'perfil' | 'configuracoes';

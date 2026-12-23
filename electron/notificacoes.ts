@@ -1,6 +1,7 @@
-// Avisos do Windows sobre vagas novas: o texto, que não mostra vaga nenhuma com o app bloqueado,
-// e o registro dos avisos já emitidos, para recolhê-los da central de notificações quando o app
-// é bloqueado ou tem os dados apagados. Não depende do Electron, para ser testado sozinho.
+// Avisos do Windows sobre vagas novas (o texto não mostra vaga nenhuma com o app bloqueado) e sobre
+// uma versão nova do app, e o registro dos avisos já emitidos, para recolhê-los da central de
+// notificações quando o app é bloqueado ou tem os dados apagados. Não depende do Electron, para
+// ser testado sozinho.
 
 import type { Alerta } from '../core/dominio.ts';
 
@@ -29,6 +30,30 @@ export function textoDoAvisoDeVagas(alertas: Alerta[], bloqueado: boolean): Text
         title: `${alertas.length} novas vagas compatíveis`,
         body: `A melhor: ${melhor.vaga.titulo} (${melhor.score}%). Clique para ver todas.`,
       };
+}
+
+/** Texto do aviso de versão nova pronta para instalar. Não mostra dado nenhum da pessoa. */
+export function textoDoAvisoDeAtualizacao(versao: string): TextoDeNotificacao {
+  return {
+    title: 'Atualização do JobHunter pronta',
+    body: `Abra o app e clique em "Reiniciar e atualizar" para usar a versão ${versao}.`,
+  };
+}
+
+/** De qual versão nova a pessoa já foi avisada, e quando. */
+export interface AvisoDeVersao {
+  versao: string;
+  em: string;
+}
+
+const LEMBRAR_DA_VERSAO_DEPOIS_DE_MS = 3 * 24 * 60 * 60_000;
+
+/** Avisa uma vez quando a versão fica pronta e lembra de tempos em tempos enquanto ela não é instalada. */
+export function horaDeAvisarDaVersao(versao: string, anterior: AvisoDeVersao | null, agora: Date): boolean {
+  if (anterior?.versao !== versao) return true;
+  const passou = agora.getTime() - Date.parse(anterior.em);
+  // Com a data do último aviso no futuro (relógio do Windows acertado), conta como hora de avisar.
+  return !(passou >= 0 && passou < LEMBRAR_DA_VERSAO_DEPOIS_DE_MS);
 }
 
 /** O que o registro precisa de uma notificação: saber tirá-la da tela e da central de notificações. */

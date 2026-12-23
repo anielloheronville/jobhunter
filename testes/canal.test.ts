@@ -12,6 +12,7 @@ import { criarRepositorio } from '../core/database/repositorio.ts';
 import type { Alerta } from '../core/dominio.ts';
 import { criarMotor } from '../core/motor.ts';
 import { FUNCOES_PERMITIDAS } from '../electron/api.ts';
+import { criarAtualizador, funcoesDeAtualizacao } from '../electron/atualizacao.ts';
 import { criarAtendente, criarTrava, funcoesDeAcesso, montarTabela } from '../electron/canal.ts';
 import type { Chamada } from '../electron/canal.ts';
 import { criarRegistroDeNotificacoes, textoDoAvisoDeVagas } from '../electron/notificacoes.ts';
@@ -23,6 +24,12 @@ const ERRADA = 'girassol-2027';
 /** Conta rápida no lugar do scrypt; depende da senha, do sal e do tamanho pedido, como a de verdade. */
 const hashRapido: FuncaoDeHash = async (senha, sal, _parametros, bytes) =>
   createHash('sha256').update(sal).update(senha).digest().subarray(0, bytes);
+
+/** As funções da atualização, como no app em desenvolvimento: sem de onde baixar versões. */
+const DE_ATUALIZACAO = funcoesDeAtualizacao(
+  criarAtualizador({ versaoAtual: '1.0.0', fonte: null, aoMudar: () => undefined, aoFicarPronta: () => undefined }),
+  () => true,
+);
 
 /**
  * O que o processo principal monta ao iniciar: banco, controle de acesso, trava e funções da
@@ -265,7 +272,7 @@ function tabelaDeTeste() {
 test('tabela: atende todas as funções permitidas e nenhuma outra, com as de acesso no lugar certo', async () => {
   const { repositorio, funcoes } = await montar();
   const motor = criarMotor({ repositorio, dicionario: DICIONARIO_DE_TESTE, adaptadores: [], abrirExterno: () => true });
-  const tabela = montarTabela(motor, funcoes);
+  const tabela = montarTabela(motor, funcoes, DE_ATUALIZACAO);
 
   assert.deepEqual([...tabela.keys()].sort(), [...FUNCOES_PERMITIDAS].sort());
   for (const nome of FUNCOES_PERMITIDAS) assert.equal(typeof tabela.get(nome), 'function', nome);
@@ -275,7 +282,8 @@ test('tabela: atende todas as funções permitidas e nenhuma outra, com as de ac
     assert.equal(tabela.get(nome), undefined, nome);
   }
 
-  // As funções da senha vêm do controle de acesso; as demais, do motor.
+  // As funções da senha vêm do controle de acesso, as de atualização, do atualizador; as demais, do motor.
+  for (const nome of Object.keys(DE_ATUALIZACAO)) assert.equal(tabela.get(nome), (DE_ATUALIZACAO as Record<string, Chamada>)[nome], nome);
   for (const nome of Object.keys(funcoes)) assert.equal(tabela.get(nome), (funcoes as Record<string, Chamada>)[nome], nome);
   assert.deepEqual(await tabela.get('estadoDoAcesso')?.(), { temSenha: true, bloqueado: true, dica: 'a flor', esperaAte: null });
   assert.deepEqual(await tabela.get('listarVagas')?.(), []);
@@ -343,7 +351,7 @@ test('atendente e trava juntos: os dados só saem depois da senha certa, e deixa
   const { repositorio, funcoes, trava, apagamentos } = await montar();
   repositorio.gravarDocumento('curriculo', { nomeArquivo: 'cv.pdf', texto: 'SQL e Python', competencias: [], atualizadoEm: '2026-12-22T13:00:00.000Z' });
   const motor = criarMotor({ repositorio, dicionario: DICIONARIO_DE_TESTE, adaptadores: [], abrirExterno: () => true });
-  const atender = criarAtendente({ tabela: montarTabela(motor, funcoes), bloqueado: trava.bloqueado, encerrado: () => false });
+  const atender = criarAtendente({ tabela: montarTabela(motor, funcoes, DE_ATUALIZACAO), bloqueado: trava.bloqueado, encerrado: () => false });
 
   await assert.rejects(atender(true, 'obterCurriculo', []), /O app está bloqueado/);
   await assert.rejects(atender(true, 'definirSenha', [{ nova: 'margarida-2027', atual: SENHA }]), /O app está bloqueado/);
@@ -378,7 +386,7 @@ test('atendente: vaga colada, links, atalhos e fontes novas ficam recusados com 
     abrirExterno: abrir,
     abrirLinkConfirmado: abrir,
   });
-  const atender = criarAtendente({ tabela: montarTabela(motor, funcoes), bloqueado: trava.bloqueado, encerrado: () => false });
+  const atender = criarAtendente({ tabela: montarTabela(motor, funcoes, DE_ATUALIZACAO), bloqueado: trava.bloqueado, encerrado: () => false });
   const pedido = { texto: 'Requisitos: SQL e Excel. '.repeat(5), titulo: 'Analista', url: 'https://exemplo.com.br/vaga' };
   // Já existe uma vaga colada quando o app é bloqueado: nem o link dela pode ser aberto.
   const { id } = await motor.analisarVagaColada({ ...pedido, titulo: 'Anterior', texto: `${pedido.texto} Outra.` });

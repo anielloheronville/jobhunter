@@ -1,5 +1,12 @@
 @import 'tailwindcss';
 
+/* Janela baixa (notebook com a escala do Windows aumentada, ou a janela no tamanho mínimo). */
+@custom-variant baixa {
+  @media (max-height: 760px) {
+    @slot;
+  }
+}
+
 /*
  * Tokens de design do JobHunter.
  *

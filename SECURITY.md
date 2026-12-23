@@ -18,6 +18,7 @@ O relato fica visível só para quem mantém o projeto. Não inclua o seu currí
 - Execução de código a partir de um currículo, de uma página de vaga ou de uma resposta de plataforma.
 - Abertura de endereços fora da lista de sites permitidos, a não ser o link que a própria pessoa informou em uma vaga colada e confirmou.
 - Qualquer forma de a interface alcançar o sistema além das funções previstas.
+- Qualquer forma de fazer a atualização automática instalar um arquivo que não seja o publicado neste repositório.
 
 Um match que pareceu errado ou uma plataforma que parou de responder não é falha de segurança: para isso, abra uma issue comum.
 
@@ -28,6 +29,8 @@ As correções saem sempre na versão mais recente. Não há correção para ver
 ## Baixe só do lugar oficial
 
 O instalador oficial é publicado somente na página de [Releases](https://github.com/anielloheronville/jobhunter/releases) deste repositório. Como o código é aberto, outras pessoas podem distribuir cópias modificadas; o projeto não responde por instaladores obtidos em outros lugares.
+
+A atualização automática (a partir da versão 0.1.2) busca as versões nessa mesma página, por conexão segura, e só instala um arquivo com o código de verificação (SHA-512) publicado junto dele. Os instaladores ainda não têm assinatura digital, então essa conferência garante que o arquivo é o que está no repositório, mas não substitui a assinatura.
 
 ---
 
@@ -51,6 +54,7 @@ The report is visible only to the project maintainers. Do not include your résu
 - Code execution from a résumé, a job page or a platform response.
 - Opening addresses outside the list of allowed sites, except the link the user entered for a pasted job and confirmed.
 - Any way for the interface to reach the system beyond the intended functions.
+- Any way to make the automatic update install a file other than the one published in this repository.
 
 A match that looked wrong or a platform that stopped responding is not a security issue: open a regular issue for those.
 
@@ -61,3 +65,5 @@ Fixes are always released in the latest version. Earlier versions do not receive
 ## Download only from the official place
 
 The official installer is published only on this repository's [Releases](https://github.com/anielloheronville/jobhunter/releases) page. Because the code is open, other people may distribute modified copies; the project is not responsible for installers obtained elsewhere.
+
+The automatic update (from version 0.1.2 on) gets new versions from that same page, over a secure connection, and only installs a file that matches the checksum (SHA-512) published with it. The installers are not digitally signed yet, so this check guarantees that the file is the one in the repository, but it does not replace a signature.

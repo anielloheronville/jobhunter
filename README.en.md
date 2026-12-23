@@ -8,7 +8,7 @@ Built for people looking for a new job in Brazil: you load your résumé, say wh
 
 The app's interface is in Brazilian Portuguese, and it looks for jobs open to people in Brazil.
 
-> **Status:** test version. The latest is 0.1.1, on the [Releases](https://github.com/anielloheronville/jobhunter/releases) page, marked as a pre-release. The app has had little use outside the development environment; if something fails, report it in [Issues](https://github.com/anielloheronville/jobhunter/issues), without pasting your résumé or personal data.
+> **Status:** test version. The latest is 0.1.2, on the [Releases](https://github.com/anielloheronville/jobhunter/releases) page, marked as a pre-release. The app has had little use outside the development environment; if something fails, report it in [Issues](https://github.com/anielloheronville/jobhunter/issues), without pasting your résumé or personal data.
 
 ## What it does
 
@@ -23,6 +23,7 @@ The app's interface is in Brazilian Portuguese, and it looks for jobs open to pe
 - **Shortcuts to other sites:** you pick the role and the app opens the search in your browser, under your own account, on LinkedIn, Indeed, Catho, InfoJobs, Google, Trampos, Remotar or GeekHunter. For SINE and CIEE it opens the jobs page, and you type the role there. The app reads nothing from these sites.
 - **Analyze a job (Analisar uma vaga):** found a job somewhere else? Copy the text of the ad, paste it into the app and see the match and what is missing, just like the jobs it finds on its own.
 - **Works in the background:** it lives in the icon next to the clock and can start with Windows. Notifications have quiet hours.
+- **Updates itself:** when a new version comes out, the app downloads it and lets you know; you restart right away or leave it for later. You can turn this off in Configurações (Settings).
 - **Optional password to open the app:** kept only on this computer, it is asked for when the app starts, after its window is closed and when Windows is locked. You create, change or remove the password in Configurações (Settings).
 
 JobHunter does not apply for you. Each job shows which site it came from and opens the original page, and you apply there.
@@ -33,6 +34,7 @@ JobHunter does not apply for you. Each job shows which site it came from and ope
 - The app **does not send your résumé anywhere** and has no telemetry.
 - What leaves the computer are the **roles you are looking for**, sent as search terms to whichever sites are turned on among Gupy, Vagas.com, Sólides Vagas, Empregos.com.br and Himalayas, just like a search made on the site.
 - When a new version of the app adds another job site, it **starts turned off** for people who already used the app: your roles only go to it if you turn it on.
+- To update itself, the app checks **this project's page on GitHub** a few times a day. None of your data and no computer identifier is sent; as with any site, GitHub sees the internet (IP) address of whoever makes the request. In Configurações (Settings) you can turn this off and check only when you want to.
 - The shortcuts to courses and to other job sites open your browser with the search already filled in: only when you click, the skill name or the role goes to the site you chose.
 - The text you paste into "Analisar uma vaga" stays on your computer. If you provide the ad's link, the app does not access it: it is there for you to open the page later.
 - The app **does not ask for your LinkedIn account**, or for an account on any other site. LinkedIn does not offer job search to other apps and may restrict the account of anyone who uses an automated tool.
@@ -49,7 +51,7 @@ JobHunter does not apply for you. Each job shows which site it came from and ope
 
 **About the Windows warning.** The installer is not digitally signed yet, so Windows may show the "Windows protected your PC" screen. To continue, click **More info** and then **Run anyway**. Download the installer only from this repository's Releases page.
 
-**To update,** download the new version and install it over the current one. Your data is kept.
+**To update,** from version 0.1.2 on the app downloads the new version by itself and shows the **Reiniciar e atualizar** (Restart and update) button. One click installs it and reopens the app, in less than a minute; without the click, nothing is installed. If you use 0.1.0 or 0.1.1, download the installer one more time and install it over the current version. Either way, your data is kept.
 
 **To quit,** right-click the JobHunter icon next to the clock and choose **Sair** (Quit). Closing the window only hides the app, so searches keep running.
 
@@ -76,6 +78,7 @@ It reads only what the sites publish without a login, at a low pace: one request
 - **Collection:** `fetch` with a per-site queue, delays and automatic suspension · `node-html-parser`
 - **Tests:** `node --test`, with Node running TypeScript directly
 - **Installer:** `electron-builder` (NSIS, one click, no administrator rights)
+- **Updates:** `electron-updater`, from this repository's Releases
 
 ## Local development
 

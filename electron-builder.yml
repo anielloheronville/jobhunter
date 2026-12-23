@@ -15,7 +15,31 @@ files:
   - package.json
   - recursos/icone.png
   - '!**/*.map'
+  - '!**/licencas.md'
   - '!node_modules/**'
+
+# Os avisos de licença das bibliotecas que vão no app (gerados na construção), na pasta "licencas".
+extraFiles:
+  - from: dist/licencas.md
+    to: licencas/interface.md
+  - from: dist-electron/licencas.md
+    to: licencas/processo-principal.md
+
+# De onde o app instalado busca as versões novas (fica gravado no pacote, em app-update.yml).
+#
+# Regras para publicar, porque os apps instalados dependem delas:
+# - Cada release leva três arquivos de release/: o instalador, o .blockmap dele (com ele o app baixa
+#   só as partes que mudaram) e o latest.yml. Sem o latest.yml, nenhum app se atualiza.
+# - A tag nasce junto com a release completa (`gh release create` com os três arquivos), e o
+#   repositório não recebe outras tags. O app olha só a primeira entrada de releases.atom, que
+#   também lista tags sem release: uma tag avulsa no topo faria a consulta falhar para todos.
+# - Para retirar uma versão, apagar a release e a tag (`gh release delete --cleanup-tag`).
+# - Não renomear nem apagar a conta do GitHub sem antes publicar uma versão com o endereço novo:
+#   quem registrasse o nome antigo passaria a controlar a atualização dos apps já instalados.
+publish:
+  provider: github
+  owner: anielloheronville
+  repo: jobhunter
 
 win:
   icon: recursos/icone.png

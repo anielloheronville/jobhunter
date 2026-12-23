@@ -1,6 +1,6 @@
 {
   "name": "jobhunter-desktop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Busca automática de vagas de emprego com alertas de compatibilidade (Windows).",
   "author": "Aniello Heronville",
@@ -14,12 +14,13 @@
     "dev": "node scripts/dev.mjs",
     "build": "vite build && node scripts/build-electron.mjs",
     "start": "npm run build && electron .",
-    "dist": "vite build && node scripts/build-electron.mjs --distribuicao && electron-builder --win",
+    "dist": "vite build && node scripts/build-electron.mjs --distribuicao && electron-builder --win --publish never",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"testes/*.test.ts\"",
     "fase0": "node scripts/fase0.ts"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "entities": "^9.0.0",
     "lucide-react": "^1.95.0",
     "mammoth": "^1.13.1",
@@ -42,6 +43,9 @@
     "vite": "^8.4.5"
   },
   "overrides": {
-    "tar": "^8.0.2"
+    "tar": "^8.0.2",
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }
