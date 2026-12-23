@@ -6,7 +6,7 @@ App gratuito para Windows que procura vagas por você, compara cada uma com o se
 
 Feito para quem está em busca de recolocação: você carrega o currículo, diz quais cargos procura e o JobHunter passa a buscar sozinho, em segundo plano. Para cada vaga ele mostra o percentual de match e o que falta no seu currículo.
 
-> **Situação:** versão de teste. A 0.1.0 é a primeira versão pública e está na página de [Releases](https://github.com/anielloheronville/jobhunter/releases), marcada como pré-lançamento. Ela ainda foi pouco usada fora do ambiente de desenvolvimento; se algo falhar, conte em [Issues](https://github.com/anielloheronville/jobhunter/issues), sem colar o currículo nem dados pessoais.
+> **Situação:** versão de teste. A mais recente é a 0.1.1, na página de [Releases](https://github.com/anielloheronville/jobhunter/releases), marcada como pré-lançamento. O app ainda foi pouco usado fora do ambiente de desenvolvimento; se algo falhar, conte em [Issues](https://github.com/anielloheronville/jobhunter/issues), sem colar o currículo nem dados pessoais.
 
 ## O que ele faz
 

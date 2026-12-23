@@ -8,7 +8,7 @@ Built for people looking for a new job in Brazil: you load your résumé, say wh
 
 The app's interface is in Brazilian Portuguese, and it looks for jobs open to people in Brazil.
 
-> **Status:** test version. 0.1.0 is the first public version and is on the [Releases](https://github.com/anielloheronville/jobhunter/releases) page, marked as a pre-release. It has had little use outside the development environment; if something fails, report it in [Issues](https://github.com/anielloheronville/jobhunter/issues), without pasting your résumé or personal data.
+> **Status:** test version. The latest is 0.1.1, on the [Releases](https://github.com/anielloheronville/jobhunter/releases) page, marked as a pre-release. The app has had little use outside the development environment; if something fails, report it in [Issues](https://github.com/anielloheronville/jobhunter/issues), without pasting your résumé or personal data.
 
 ## What it does
 

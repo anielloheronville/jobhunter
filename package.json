@@ -1,6 +1,6 @@
 {
   "name": "jobhunter-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Busca automática de vagas de emprego com alertas de compatibilidade (Windows).",
   "author": "Aniello Heronville",
@@ -40,5 +40,8 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"
+  },
+  "overrides": {
+    "tar": "^8.0.2"
   }
 }
